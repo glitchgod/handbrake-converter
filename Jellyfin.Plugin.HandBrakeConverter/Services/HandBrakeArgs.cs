@@ -51,6 +51,16 @@ public static class HandBrakeArgs
         var ch = track.Channels > 0 ? track.Channels : 2;
         var copyable = (mp4 ? Mp4Copy : MkvCopy).Contains(track.Codec);
         var stereo = Math.Clamp(s.AudioBitrate, 64, 640);
+
+        // "Plays everywhere, keeps surround": AAC stereo, AC3, E-AC3 and MP3 are what TVs, sticks, consoles and phones play directly,
+        // so those are copied. Everything else becomes AC3 5.1 when it is surround (AAC 5.1 doesn't play on most Rokus) or AAC when stereo.
+        if (s.AudioMode == "compat")
+        {
+            var c = track.Codec.ToLowerInvariant();
+            if (c is "ac3" or "eac3" or "mp3" || (c == "aac" && ch <= 2)) return ("copy", "none", stereo);
+            return ch > 2 ? ("ac3", "5point1", 448) : ("av_aac", Mixdown(ch), ch <= 1 ? Math.Max(64, stereo / 2) : stereo);
+        }
+
         var (encoder, family, maxCh) = s.AudioMode switch
         {
             "aac" => ("av_aac", "aac", 2),
@@ -125,6 +135,8 @@ public static class HandBrakeArgs
             case "ac3_51": a.Add("--aencoder"); a.Add("ac3"); a.Add("--mixdown"); a.Add("5point1"); a.Add("-B"); a.Add("448"); break;
             // AC3 cannot carry more than 5.1, so 7.1 is AAC only. 5.1 tracks stay 5.1 and stereo stays stereo (nothing is upmixed).
             case "aac_71": a.Add("--aencoder"); a.Add("av_aac"); a.Add("--mixdown"); a.Add("7point1"); a.Add("-B"); a.Add("640"); break;
+            // Without track details: copy what plays everywhere, anything else becomes AC3 (keeps up to 5.1).
+            case "compat": a.Add("--aencoder"); a.Add("copy"); a.Add("--audio-copy-mask"); a.Add("ac3,eac3,mp3"); a.Add("--audio-fallback"); a.Add("ac3"); a.Add("-B"); a.Add("448"); break;
             default: a.Add("--aencoder"); a.Add("copy"); break;
         }
 

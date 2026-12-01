@@ -121,7 +121,7 @@
 
             <!-- ============ LIBRARIES ============ -->
             <div class="hbTab" data-tab="libraries" style="display:none">
-                <div class="fieldDescription">Choose which of your libraries are converted automatically in the background, and optionally give a library its own conversion settings. Each library is a card below; remember to press Save.</div>
+                <div class="fieldDescription">Choose which of your libraries are converted automatically in the background, and optionally give a library its own conversion settings. Each library is a card below; remember to press Save all.</div>
                 <div id="hbLibs">Loading libraries…</div>
                 <div class="verticalSection">
                     <h2 class="sectionTitle">Never auto-convert these</h2>
@@ -286,6 +286,13 @@
                 <details class="hbFold" data-sub="schedule"><summary>Schedule &amp; performance <span class="hbSumNote">when it runs, pausing for viewers</span></summary>
                 <div class="fieldDescription">Choose when conversions are allowed to run, and how they behave while running, such as pausing when someone is watching. Leave time limits off to convert whenever there is something to do.</div>
                 <div class="verticalSection">
+                    <h2 class="sectionTitle">Queue order</h2>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="NewFirst" /><span>New videos go to the top of the queue</span></label>
+                        <div class="fieldDescription checkboxFieldDescription">Videos added to a library with Auto-convert on, from the moment you switch this on, are converted first, newest first, ahead of manual jobs and other libraries (still only inside your time windows).</div>
+                    </div>
+                </div>
+                <div class="verticalSection">
                     <h2 class="sectionTitle">When to convert</h2>
                     <div class="fieldDescription">Set the days and hours when conversions may run.</div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
@@ -359,7 +366,7 @@
                     <div style="margin-bottom:.6em;"><button is="emby-button" type="button" class="raised" id="hbCheckBtn"><span>Check again</span></button></div>
                     <div class="inputContainer"><label class="inputLabel inputLabelUnfocused" for="HandBrakePath">HandBrakeCLI location (optional full path)</label>
                         <input is="emby-input" type="text" id="HandBrakePath" />
-                        <div class="fieldDescription">Only needed if HandBrakeCLI is installed somewhere unusual. Leave blank and the plugin finds it by itself. Press Save before checking again if you change this.</div></div>
+                        <div class="fieldDescription">Only needed if HandBrakeCLI is installed somewhere unusual. Leave blank and the plugin finds it by itself. Press Save all before checking again if you change this.</div></div>
                 </details>
 
                 <details class="hbFold" id="hbEncSection"><summary>Encoder test</summary>
@@ -370,7 +377,7 @@
                 </details>
 
                 <details class="hbFold"><summary>Check a title</summary>
-                    <div class="fieldDescription">Pick a movie or episode to see its video, audio and subtitles as they are now, what the current settings would turn each into (press Save first after changing them), whether the subtitles keep their look, and how the title has played so far, including the reason Jellyfin gave whenever it had to convert it while someone watched.</div>
+                    <div class="fieldDescription">Pick a movie or episode to see its video, audio and subtitles as they are now, what the current settings would turn each into (press Save all first after changing them), whether the subtitles keep their look, and how the title has played so far, including the reason Jellyfin gave whenever it had to convert it while someone watched.</div>
                     <div class="hbRow">
                         <div class="selectContainer grow" style="margin-bottom:0"><label class="selectLabel" for="hbSubLib">Library</label><select is="emby-select" id="hbSubLib" class="emby-select-withcolor emby-select"></select></div>
                         <div class="inputContainer grow" style="margin-bottom:0"><label class="inputLabel inputLabelUnfocused" for="hbSubSearch">Search</label><input is="emby-input" type="text" id="hbSubSearch" /></div>
@@ -393,16 +400,32 @@
                     <div id="hbSugResult"></div>
                 </details>
 
-                <details class="hbFold"><summary>Repair giant subtitles</summary>
-                    <div class="fieldDescription">Earlier versions of this plugin could leave subtitles that some players draw giant (a line can fill a quarter of the screen): MP4 text that kept a styled track's font size, and SRT carrying font size tags. This looks through every MP4 and MKV in your libraries (and the .srt files next to them) and repairs what it finds: the text keeps its lines, timing and italics but loses the stored font size, so it is drawn at your Jellyfin subtitle size (in MP4 files the subtitles become .srt files next to the video). The video and audio are not touched and nothing is re-encoded; the replaced file is held in Original files like any other.</div>
-                    <button is="emby-button" type="button" class="raised" id="hbGiantScan"><span>Find files with giant subtitles</span></button>
+                <details class="hbFold"><summary>Repair subtitles (giant, invisible or garbled)</summary>
+                    <div class="fieldDescription">Finds subtitles that some players draw giant, invisible, off-screen or with stray codes, mostly left by earlier versions of this plugin: MP4 text that kept a styled track's font size, and SRT (inside the file or next to it) carrying font, colour, transparency or position tags. Phones usually ignore those tags; Roku and TVs often don't. Repairing keeps every line, its timing, italics and "show at the top", and drops the stored look, so the text is drawn with your Jellyfin subtitle settings (in MP4 files the subtitles become .srt files next to the video). Video and audio are not touched and nothing is re-encoded.</div>
+                    <button is="emby-button" type="button" class="raised" id="hbGiantScan"><span>Find files with problem subtitles</span></button>
                     <button is="emby-button" type="button" class="raised" id="hbGiantFix" style="display:none"><span>Repair them</span></button>
                     <div id="hbGiantMsg" class="fieldDescription" style="margin-top:.5em"></div>
                     <div id="hbGiantList" style="max-height:14em;overflow:auto"></div>
                 </details>
 
+                <details class="hbFold"><summary>Repair audio (surround that many players can't play)</summary>
+                    <div class="fieldDescription">Finds audio tracks that make Jellyfin convert the sound while you watch, such as AAC 5.1 (most Rokus only play AAC in stereo), which can also stop subtitles from showing. Repairing turns just those tracks into AC3 5.1 (surround) or AAC (stereo), which nearly every TV, stick and phone plays; the video, subtitles and chapters are copied untouched, so each file takes minutes, not hours. The previous file is held like any replaced original.</div>
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="hbAudioScope">What to fix</label>
+                        <select is="emby-select" id="hbAudioScope" class="emby-select-withcolor emby-select">
+                            <option value="aac">AAC surround only (suggested)</option>
+                            <option value="all">AAC surround, plus DTS, TrueHD, FLAC and other formats few players take</option>
+                        </select>
+                        <div class="fieldDescription">The second choice also turns lossless TrueHD/DTS-HD and Atmos in TrueHD into AC3 5.1, which is smaller but can't be undone once the held original expires.</div>
+                    </div>
+                    <button is="emby-button" type="button" class="raised" id="hbAudioScan"><span>Find files with problem audio</span></button>
+                    <button is="emby-button" type="button" class="raised" id="hbAudioFix" style="display:none"><span>Repair them</span></button>
+                    <div id="hbAudioMsg" class="fieldDescription" style="margin-top:.5em"></div>
+                    <div id="hbAudioList" style="max-height:14em;overflow:auto"></div>
+                </details>
+
                 <details class="hbFold"><summary>Preview Auto-convert</summary>
-                    <div class="fieldDescription">Shows what Auto-convert would do with the libraries that have it switched on (press Save first after changing them): how many files, the estimated space saved and time, and the order they would run in. Nothing is converted.</div>
+                    <div class="fieldDescription">Shows what Auto-convert would do with the libraries that have it switched on (press Save all first after changing them): how many files, the estimated space saved and time, and the order they would run in. Nothing is converted.</div>
                     <button is="emby-button" type="button" class="raised" id="hbDryBtn"><span>Preview</span></button>
                     <button is="emby-button" type="button" class="raised" id="hbPendingBtn"><span>List the next 100 files</span></button>
                     <div id="hbDry" style="display:none;margin-top:1em"></div>
@@ -423,7 +446,8 @@
 
             <div class="verticalSection" id="hbSaveBar">
                 <div id="hbSaveNote"></div>
-                <button is="emby-button" type="submit" class="raised button-submit block emby-button" id="hbSave"><span>Save</span></button>
+                <div class="fieldDescription" style="margin-bottom:.4em">Saves the settings on every tab at once.</div>
+                <button is="emby-button" type="submit" class="raised button-submit block emby-button" id="hbSave"><span>Save all</span></button>
             </div>
             </form>
         </div>
@@ -542,7 +566,7 @@
         // ---------------------------------------------------------------- Quick apply
         // What each official Jellyfin app plays directly, from Jellyfin's codec support page (jellyfin.org/docs/general/clients/codec-support)
         // where it covers the app, otherwise from the app's own notes. Only settings that decide direct play are set; quality, speed,
-        // languages and what happens to originals are never touched. Nothing is saved until you press Save.
+        // languages and what happens to originals are never touched. Nothing is saved until you press Save all.
         var PLATFORMS = [
             { id: 'all', name: 'Every device (most compatible)', set: { Encoder: 'x264', BitDepth: '8bit', H264Level: '4.1', MaxHeight: 1080, HdrMode: 'skip', AudioMode: 'aac', Container: 'mp4', SubtitleMode: 'keep', SubtitleStyled: 'srt' },
               why: 'H.264 8-bit and AAC are the only video and audio formats every official app plays; MP4 is the one container they all open; HDR files are left alone (most apps can\'t show HDR, and Jellyfin converts it to SDR for them while streaming).' },
@@ -562,10 +586,10 @@
               why: 'Apple lists H.265 (Main and Main 10) only up to 1080p at 30 fps on Apple TV HD, with no HDR, so bigger videos are shrunk to 1080p and HDR files are left alone; 60 fps H.265 may still be converted while streaming.' },
             { id: 'swiftfin_atv4k', name: 'Swiftfin (Apple TV 4K)', set: { Encoder: 'x265', BitDepth: 'source', MaxHeight: 0, HdrMode: 'skip', AudioMode: 'copy', Container: 'source', SubtitleMode: 'keep', SubtitleStyled: 'keep' },
               why: 'Apple TV 4K plays H.265 (8- and 10-bit) up to 4K 60 fps, so resolution and 10-bit are kept; HDR is listed for the iOS app, not Swiftfin, so HDR files are left alone.' },
-            { id: 'roku', name: 'Jellyfin for Roku (HD models)', set: { Encoder: 'x264', BitDepth: '8bit', H264Level: '4.1', MaxHeight: 1080, HdrMode: 'skip', AudioMode: 'aac', Container: 'source', SubtitleMode: 'keep', SubtitleStyled: 'srt' },
-              why: 'H.264 8-bit plays on every Roku, H.265 only on 4K models and 10-bit H.264 on none; AC3/E-AC3 play only on Roku TVs or through a receiver, AAC everywhere (stereo, so surround becomes stereo); Roku can\'t draw styled (ASS) subtitles or show PGS, only SRT.' },
-            { id: 'roku_4k', name: 'Jellyfin for Roku (4K models)', set: { Encoder: 'x265', BitDepth: 'source', MaxHeight: 0, HdrMode: 'skip', AudioMode: 'aac', Container: 'source', SubtitleMode: 'keep', SubtitleStyled: 'srt' },
-              why: 'Roku 4K models play H.265 Main 10 up to 4K, so 10-bit and resolution are kept; HDR depends on the model (HDR10 or Dolby Vision), so HDR files are left alone; audio and subtitles have the same limits as every Roku: AAC stereo and SRT only.' },
+            { id: 'roku', name: 'Jellyfin for Roku (HD models)', set: { Encoder: 'x264', BitDepth: '8bit', H264Level: '4.1', MaxHeight: 1080, HdrMode: 'skip', AudioMode: 'compat', Container: 'source', SubtitleMode: 'keep', SubtitleStyled: 'srt' },
+              why: 'H.264 8-bit plays on every Roku, H.265 only on 4K models and 10-bit H.264 on none; AAC plays only in stereo on most Rokus (5.1 AAC forces Jellyfin to convert the audio, which can also hide subtitles), so surround becomes AC3 5.1, which Roku TVs play and other Rokus pass to the TV or soundbar; pick AAC stereo if yours has no Dolby Digital; Roku can\'t draw styled (ASS) subtitles or show PGS, only SRT.' },
+            { id: 'roku_4k', name: 'Jellyfin for Roku (4K models)', set: { Encoder: 'x265', BitDepth: 'source', MaxHeight: 0, HdrMode: 'skip', AudioMode: 'compat', Container: 'source', SubtitleMode: 'keep', SubtitleStyled: 'srt' },
+              why: 'Roku 4K models play H.265 Main 10 up to 4K, so 10-bit and resolution are kept; HDR depends on the model (HDR10 or Dolby Vision), so HDR files are left alone; audio and subtitles have the same limits as every Roku: AAC only in stereo (surround becomes AC3 5.1) and SRT only.' },
             { id: 'kodi', name: 'Kodi (Jellyfin for Kodi, JellyCon)', set: { Encoder: 'x265', BitDepth: 'source', MaxHeight: 0, HdrMode: 'skip', AudioMode: 'copy', Container: 'source', SubtitleMode: 'keep', SubtitleStyled: 'keep' },
               why: 'Kodi plays every listed video and audio format and every subtitle type, so everything is kept as it is; HDR files are left alone (Kodi plays them as they are).' },
             { id: 'jmp', name: 'Jellyfin Media Player (desktop)', set: { Encoder: 'x265', BitDepth: 'source', MaxHeight: 0, HdrMode: 'skip', AudioMode: 'copy', Container: 'source', SubtitleMode: 'keep', SubtitleStyled: 'keep' },
@@ -584,7 +608,7 @@
             return '<div class="verticalSection hbQuick"><div class="selectContainer"><label class="selectLabel">Quick apply: set up for a Jellyfin app</label>' +
                 '<select is="emby-select" class="emby-select-withcolor emby-select hbQuickSel"><option value="">Choose an app…</option>' +
                 PLATFORMS.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select>' +
-                desc('Sets the video, audio, subtitle and container options below to what that app plays directly, based on Jellyfin\'s codec support list; quality, speed, languages and originals are left alone, and nothing is saved until you press Save.') +
+                desc('Sets the video, audio, subtitle and container options below to what that app plays directly, based on Jellyfin\'s codec support list; quality, speed, languages and originals are left alone, and nothing is saved until you press Save all.') +
                 '<div class="hbQuickNote fieldDescription"></div></div></div>';
         }
         function quickApply(profile, id) {
@@ -604,7 +628,7 @@
             var enc = profile.querySelector('[data-k="hb.Encoder"]');
             var missing = enc && enc.selectedOptions[0] && enc.selectedOptions[0].textContent.indexOf(' - not supported') >= 0;
             $('.hbQuickNote', profile).innerHTML = '<b>' + esc(pf.name) + '</b>: ' + esc(pf.why) +
-                '<br>' + (changed.length ? 'Changed: ' + changed.map(esc).join(' · ') : 'Everything already matched.') + ' Press Save to keep it.' +
+                '<br>' + (changed.length ? 'Changed: ' + changed.map(esc).join(' · ') : 'Everything already matched.') + ' Press Save all to keep it.' +
                 (missing ? '<br><b style="color:#e53935">The encoder this app needs failed the encoder test on this server.</b>' : '');
         }
         page.addEventListener('change', function (e) {
@@ -631,7 +655,7 @@
                         '10-bit video (common in anime and newer releases) shows smooth colour gradients; 8-bit can show banding in skies and shadows but plays on older TVs and phones that can\'t decode 10-bit. Keeping 10-bit works with H.265 and AV1 encoders; H.264 output is always 8-bit. HDR that is kept stays 10-bit either way, because HDR needs it.') +
                 '</div>' +
                 '<div class="verticalSection"><h2 class="sectionTitle">Audio</h2>' + desc('What happens to the sound tracks.') +
-                    sel('hb.AudioMode', 'Audio', S([['copy', 'Same as source (copy all tracks, keeps surround)'], ['aac_71', 'AAC, 7.1 surround kept (up to 8 channels)'], ['aac_51', 'AAC, 5.1 surround kept (up to 6 channels)'], ['ac3_51', 'AC3, 5.1 surround kept (up to 6 channels)'], ['aac', 'AAC, stereo only (2 channels)'], ['ac3', 'AC3, stereo only (2 channels)']], 'copy', 'hb.AudioMode'), h.AudioMode || 'copy', 'Same as source keeps every audio track untouched, including TrueHD and DTS-HD. Dolby Atmos and DTS:X tracks are always copied whatever you pick here, because re-encoding would flatten them. The 7.1 and 5.1 options keep surround tracks at that many channels and never add channels to a smaller track (AC3 cannot do 7.1, so 7.1 is AAC only). The stereo-only options mix every track down to 2 channels, which is smaller but loses surround.') +
+                    sel('hb.AudioMode', 'Audio', S([['copy', 'Same as source (copy all tracks, keeps surround)'], ['compat', 'Plays everywhere, keeps surround (surround → AC3 5.1)'], ['aac_71', 'AAC, 7.1 surround kept (up to 8 channels)'], ['aac_51', 'AAC, 5.1 surround kept (up to 6 channels)'], ['ac3_51', 'AC3, 5.1 surround kept (up to 6 channels)'], ['aac', 'AAC, stereo only (2 channels)'], ['ac3', 'AC3, stereo only (2 channels)']], 'copy', 'hb.AudioMode'), h.AudioMode || 'copy', 'Same as source keeps every audio track untouched, including TrueHD and DTS-HD. Plays everywhere keeps AAC stereo, AC3, E-AC3 and MP3 as they are and turns everything else (DTS, TrueHD, FLAC, AAC 5.1) into AC3 5.1, or AAC when stereo, since AAC 5.1 doesn\'t play on most Rokus. Except with Plays everywhere, Dolby Atmos and DTS:X tracks are always copied whatever you pick here, because re-encoding would flatten them. The 7.1 and 5.1 options keep surround tracks at that many channels and never add channels to a smaller track (AC3 cannot do 7.1, so 7.1 is AAC only). The stereo-only options mix every track down to 2 channels, which is smaller but loses surround.') +
                     txt('hb.AudioLanguages', 'Audio languages to keep (3-letter codes, e.g. eng or eng, jpn; empty = keep every track)', h.AudioLanguages || '', 'Removes the other audio tracks (extra languages, commentary), which saves space. Tracks with no language tag are always kept, and if no track matches nothing is removed. Changing this re-converts files that were done before.') +
                     num('hb.AudioBitrate', 'Bitrate (kbps), stereo conversion only', h.AudioBitrate == null ? 160 : h.AudioBitrate, 32, 'Used by the stereo-only options; 128–192 is typical. The surround options use their own fixed bitrate (AAC 7.1 640, AAC 5.1 384, AC3 5.1 448). Ignored when the audio is copied.') +
                 '</div>' +
@@ -640,7 +664,7 @@
                         'Keeping is right for almost everyone; burning in makes the text part of the picture so it can never be turned off.') +
                     '<div class="hbSubKeep hbSub" style="display:' + (h.SubtitleMode === 'burn' || h.SubtitleMode === 'none' ? 'none' : 'block') + ';">' +
                         txt('hb.SubtitleLanguages', 'Languages to keep (e.g. eng, or eng, spa; empty = all)', h.SubtitleLanguages == null ? 'eng' : h.SubtitleLanguages,
-                            'Other languages are dropped; forced subtitles (the short ones for foreign-language lines) are always kept too.') +
+                            'Other languages are dropped; forced subtitles and tracks with no language tag are always kept, and "en-US" or a track titled "English" counts as eng.') +
                         sel('hb.SubtitleStyled', 'Look', S([['keep', 'Original look'], ['keep_srt', 'Original look, plus a simple text copy'], ['srt', 'Simple text only']], 'keep', 'hb.SubtitleStyled'), h.SubtitleStyled || 'keep',
                             'Original look keeps fancy anime-style subtitles exactly as made, while plain subtitles follow your Jellyfin subtitle settings (Settings > Subtitles); the simple text copy adds a version of the fancy ones that follows those settings too; Simple text only makes every subtitle follow them.') +
                     '</div>' +
@@ -707,6 +731,7 @@
             if (h.HdrMode === 'keep' && h.BitDepth === '8bit') info('HDR needs 10-bit, so HDR videos stay 10-bit; only the other 10-bit videos become 8-bit.');
             if (h.SubtitleMode === 'burn' && !String(h.BurnLanguage || '').trim()) bad('hb.BurnLanguage', 'Pick the language to burn in (for example eng), or nothing will be burned in.');
             if (h.Container === 'mp4' && (h.SubtitleMode || 'keep') === 'keep') info('MP4 can\'t hold styled or SRT subtitles, so they are saved as files next to the video (.ass, .srt) instead of inside it.');
+            if (h.AudioMode === 'aac_51' || h.AudioMode === 'aac_71') info('AAC surround doesn\'t play on most Rokus, so Jellyfin converts the audio for them while streaming; "Plays everywhere, keeps surround" avoids that.');
             if (h.Container === 'mp4' && (h.AudioMode || 'copy') === 'copy') info('MP4 can\'t hold TrueHD, DTS or FLAC audio, so those tracks become AAC with the same channels.');
             return out;
         }
@@ -972,6 +997,27 @@
             }, function (x) { errText(x, 'Could not queue the repairs.').then(function (t) { $('#hbGiantMsg').textContent = t; }); });
         });
 
+        // ---------------------------------------------------------------- Tools > Repair audio
+        var audioTimer = null;
+        function renderAudio(g) {
+            var n = (g.Found || []).length;
+            $('#hbAudioMsg').textContent = g.Running ? (g.Message + ' ' + g.Checked + ' of ' + g.Total + ' checked, ' + n + ' found so far.') : g.Message;
+            $('#hbAudioList').innerHTML = (g.Found || []).map(function (f) { return '<div class="hbFmt">' + esc(baseName(f.Path)) + ' · ' + esc(f.Why) + '</div>'; }).join('');
+            $('#hbAudioFix').style.display = !g.Running && n > 0 ? 'inline-block' : 'none';
+            $('#hbAudioScan').disabled = !!g.Running;
+            if (g.Running && !audioTimer) audioTimer = setTimeout(function () { audioTimer = null; api('GET', 'AudioRepair').then(renderAudio); }, 2000);
+        }
+        $('#hbAudioScan').addEventListener('click', function () {
+            $('#hbAudioMsg').textContent = 'Starting…';
+            api('POST', 'AudioRepair/Scan?scope=' + $('#hbAudioScope').value).then(renderAudio, function (x) { errText(x, 'Could not start the scan.').then(function (t) { $('#hbAudioMsg').textContent = t; }); });
+        });
+        $('#hbAudioFix').addEventListener('click', function () {
+            api('POST', 'AudioRepair/Fix').then(function (r) {
+                $('#hbAudioMsg').textContent = r.Added + ' repair(s) added to the Queue. Each takes a few minutes; they run straight away, without waiting for the schedule.';
+                $('#hbAudioFix').style.display = 'none';
+            }, function (x) { errText(x, 'Could not queue the repairs.').then(function (t) { $('#hbAudioMsg').textContent = t; }); });
+        });
+
         // ---------------------------------------------------------------- Tools > Subtitle check
         var subNav = { lib: '', stack: [] };
         function fillSubLibs() {
@@ -1140,25 +1186,26 @@
             Object.keys(picked).forEach(function (k) { if (!ids[k]) delete picked[k]; });
             if (!jobs.length) { host.innerHTML = '<div class="fieldDescription">Nothing in the queue. Add titles from Convert titles; finished ones are listed under History.</div>'; return; }
             var queued = jobs.filter(function (j) { return j.Status === 'Queued'; });
-            var runningAuto = jobs.filter(function (j) { return j.Kind === 'auto' && j.Running; })[0];
+            var runningAuto = jobs.filter(function (j) { return (j.Kind === 'auto' || j.Kind === 'recent') && j.Running; })[0];
             host.innerHTML = jobs.map(function (j) {
-                var pos = queued.indexOf(j), isAuto = j.Kind === 'auto';
+                var pos = queued.indexOf(j), isRecent = j.Kind === 'recent', isAuto = j.Kind === 'auto' || isRecent;
                 var btn = function (to, label, off) { return '<button type="button" class="raised hbSmall hbMove" data-id="' + esc(j.Id) + '" data-to="' + to + '"' + (off ? ' disabled' : '') + '>' + label + '</button>'; };
-                var moves = btn('top', 'Top', queued[0] === j) + btn('up', '▲', queued[0] === j) + btn('down', '▼', queued[queued.length - 1] === j);
+                var movable = queued.filter(function (x) { return x.Kind !== 'recent'; });
+                var moves = btn('top', 'Top', movable[0] === j) + btn('up', '▲', movable[0] === j) + btn('down', '▼', movable[movable.length - 1] === j);
                 var place = pos === 0 ? 'Waiting · up next' : 'Waiting · ' + (pos + 1) + ' in line';
                 if (isAuto) {
                     var live = j.Running && lastStatus;
                     var pct = live ? Math.max(0, Math.min(100, lastStatus.Progress || 0)) : 0;
                     var left = live && !lastStatus.Suspended ? etaToSec(lastStatus.Eta) : null;
                     var prog = j.Running ? 'Converting now: ' + baseName(j.File) + ' · ' + pct.toFixed(1) + '%' + (left != null ? ' · about ' + fmtLeft(left) + ' left' : '') + (live && lastStatus.Suspended ? ' · on hold' : '') : place;
-                    var manualAbove = queued.slice(0, pos).some(function (x) { return x.Kind !== 'auto'; });
+                    var manualAbove = queued.slice(0, pos).some(function (x) { return x.Kind !== 'auto' && x.Kind !== 'recent'; });
                     var open = !!autoOpen[j.LibraryId];
                     var more = '';
                     if (open) more = (j.Next || []).map(function (p) { return '<div class="hbFmt" title="' + esc(p) + '">' + esc(baseName(p)) + '</div>'; }).join('') + (j.Total > (j.Next || []).length ? '<div class="hbFmt">…and ' + (j.Total - j.Next.length) + ' more</div>' : '');
-                    var act = (j.Running && manualAbove ? '<button type="button" class="raised hbSmall hbStopAuto">Stop automatic &amp; start now</button>' : '') + moves;
-                    return '<div class="hbItem hbAutoRow" style="--p:' + pct + '%"><span style="flex:0 0 2.2em"></span><div class="hbBody"><div class="hbName">Automatic · ' + esc(j.Title) + '</div><div class="hbProg">' + esc(prog) + '</div>' +
+                    var act = (j.Running && manualAbove ? '<button type="button" class="raised hbSmall hbStopAuto">Stop automatic &amp; start now</button>' : '') + (isRecent ? '' : moves);
+                    return '<div class="hbItem hbAutoRow" style="--p:' + pct + '%"><span style="flex:0 0 2.2em"></span><div class="hbBody"><div class="hbName">' + (isRecent ? 'New videos · always first' : 'Automatic · ' + esc(j.Title)) + '</div><div class="hbProg">' + esc(prog) + '</div>' +
                         (j.Running && manualAbove ? '<div class="hbProg">Your manual jobs above start as soon as this file is done.</div>' : '') +
-                        '<div class="hbFmt">' + j.Total + (j.Total === 1 ? ' file' : ' files') + ' waiting in this library' + ((j.Next || []).length ? ' · <a href="#" class="hbAutoToggle" data-lib="' + esc(j.LibraryId) + '">' + (open ? 'Hide the list' : 'Show the next ' + j.Next.length) + '</a>' : '') + '</div>' + more + '</div><div class="hbActs">' + act + '</div></div>';
+                        '<div class="hbFmt">' + j.Total + (j.Total === 1 ? ' file' : ' files') + (isRecent ? ' new, newest first' : ' waiting in this library') + ((j.Next || []).length ? ' · <a href="#" class="hbAutoToggle" data-lib="' + esc(j.LibraryId) + '">' + (open ? 'Hide the list' : 'Show the next ' + j.Next.length) + '</a>' : '') + '</div>' + more + '</div><div class="hbActs">' + act + '</div></div>';
                 }
                 var running = j.Status === 'Running';
                 var liveJ = running && lastStatus && lastStatus.CurrentJobId === j.Id;
@@ -1170,8 +1217,8 @@
                         + (lastStatus.Suspended ? ' · ' + (lastStatus.Paused ? 'paused' : 'suspended: streaming') : '') : 'Starting…';
                 } else {
                     progJ = place;
-                    var autoBefore = queued.slice(0, pos).filter(function (x) { return x.Kind === 'auto' && x.Total > 0; });
-                    if (autoBefore.length) progJ += ' · behind ' + autoBefore.map(function (x) { return 'Automatic · ' + x.Title + ' (' + x.Total + ' files)'; }).join(', ') + ': move this up to run sooner';
+                    var autoBefore = queued.slice(0, pos).filter(function (x) { return (x.Kind === 'auto' || x.Kind === 'recent') && x.Total > 0; });
+                    if (autoBefore.length) progJ += ' · behind ' + autoBefore.map(function (x) { return (x.Kind === 'recent' ? 'New videos' : 'Automatic · ' + x.Title) + ' (' + x.Total + ' files)'; }).join(', ') + (autoBefore.every(function (x) { return x.Kind === 'recent'; }) ? '' : ': move this up to run sooner');
                     else if (runningAuto) progJ += ' · waiting for the automatic conversion of ' + baseName(runningAuto.File) + ' to finish';
                     else if (pos === 0 && lastStatus && lastStatus.State === 'Waiting' && lastStatus.Message) progJ += ' · ' + lastStatus.Message;
                 }
@@ -1236,7 +1283,7 @@
                 if (h.Result === 'Converted') lines.push('<div class="hbProg">' + esc(h.Detail) + '</div>');
                 if (h.Encoder) {
                     var subs = h.Subtitles === 'none' ? 'subtitles removed' : h.Subtitles === 'burn' ? 'subtitles burned in' : 'subtitles kept';
-                    var AUD = {aac: 'AAC stereo', ac3: 'AC3 stereo', aac_51: 'AAC 5.1', ac3_51: 'AC3 5.1', aac_71: 'AAC 7.1'};
+                    var AUD = {compat: 'plays everywhere (AC3 5.1)', aac: 'AAC stereo', ac3: 'AC3 stereo', aac_51: 'AAC 5.1', ac3_51: 'AC3 5.1', aac_71: 'AAC 7.1'};
                     var audio = h.Audio === 'copy' ? 'audio copied' : 'audio ' + (AUD[h.Audio] || h.Audio);
                     lines.push('<div class="hbFmt">Settings: ' + esc([ENC_LABELS[h.Encoder] || h.Encoder, 'quality ' + h.Quality, h.Preset, h.Container, h.MaxHeight ? h.MaxHeight + 'p max' : 'same resolution', audio, subs].filter(Boolean).join(' · ')) + '</div>');
                 }
@@ -1393,7 +1440,7 @@
         $('#hbPendingBtn').addEventListener('click', function () {
             api('GET', 'Pending?limit=100').then(function (list) {
                 var el = $('#hbPending'); el.style.display = 'block';
-                el.textContent = list.length ? list.map(function (x) { return '[' + x.Library + '] ' + x.Path; }).join('\n') : 'Nothing waiting. Turn on Auto-convert for a library (and press Save) first.';
+                el.textContent = list.length ? list.map(function (x) { return '[' + x.Library + '] ' + x.Path; }).join('\n') : 'Nothing waiting. Turn on Auto-convert for a library (and press Save all) first.';
             });
         });
         $('#hbResetBtn').addEventListener('click', function () {
@@ -1403,7 +1450,7 @@
         $('#hbCheckBtn').addEventListener('click', function () { $('#hbHbStatus').textContent = 'Checking…'; refresh(); loadEncoders().then(renderEncoders); });
 
         // ---------------------------------------------------------------- load / save
-        var BOOLS = ['SkipIfNotSmaller', 'SkipSameFormat', 'VerifyDuration', 'Enabled', 'ScheduleEnabled', 'PauseWhileStreaming', 'PausedCountsAsStreaming', 'IgnoreAudioPlayback', 'LowPriority'];
+        var BOOLS = ['SkipIfNotSmaller', 'SkipSameFormat', 'NewFirst', 'VerifyDuration', 'Enabled', 'ScheduleEnabled', 'PauseWhileStreaming', 'PausedCountsAsStreaming', 'IgnoreAudioPlayback', 'LowPriority'];
         function intOf(id, dflt, lo, hi) { var n = parseInt($('#' + id).value, 10); if (isNaN(n)) n = dflt; return Math.min(hi == null ? 1e9 : hi, Math.max(lo == null ? 0 : lo, n)); }
         function load() {
             Dashboard.showLoadingMsg();
@@ -1442,11 +1489,14 @@
         function save() {
             Dashboard.showLoadingMsg();
             ApiClient.getPluginConfiguration(pluginId).then(function (c) {
+                var wasNewFirst = !!c.NewFirst, newSince = c.NewFirstSince;
                 BOOLS.forEach(function (k) { c[k] = $('#' + k).checked; });
                 c.HandBrakePath = $('#HandBrakePath').value.trim();
                 c.MaxFailures = parseInt($('#MaxFailures').value || '2', 10) || 2;
                 c.LinkedFiles = $('#LinkedFiles').value;
                 c.ParallelJobs = intOf('ParallelJobs', 1, 1, 4);
+                // "New" means added after the switch was turned on, so that moment is remembered (and kept while it stays on).
+                c.NewFirstSince = c.NewFirst ? (wasNewFirst && newSince && !/^0001/.test(newSince) ? newSince : new Date().toISOString()) : '0001-01-01T00:00:00';
                 c.StallMinutes = intOf('StallMinutes', 30, 0);
                 c.MinSavingsPercent = intOf('MinSavingsPercent', 0, 0, 95);
                 c.MinFreeSpaceGb = intOf('MinFreeSpaceGb', 2, 0);

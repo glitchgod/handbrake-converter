@@ -73,7 +73,7 @@ Choose which libraries to convert, pick a format, set when it may run, and the p
 - **Never auto-convert**: an Exclude button on any movie, series, season or episode keeps it out of Auto-convert (you can still convert it by hand). The list is on the Libraries tab.
 - **Preview first**: Tools → Preview Auto-convert shows how many files would be converted, the estimated saving and the order, without touching anything.
 - **Replace or keep**: overwrite the original in place (Jellyfin keeps the same item, metadata and watch history) or write a separate "- HandBrake" copy next to it. Switching the file type (MKV ↔ MP4) makes a new item, so watched status, resume position, favourites, rating, collections and "date added" are copied across (best effort).
-- **Never repeat work**: a file already converted with the same settings is skipped. Auto-convert also skips videos already in the chosen format (an H.265 file with an H.265 encoder) unless they are over the resolution cap.
+- **Never repeat work**: a file already converted with the same settings is skipped. If you queue it again by hand with only the audio option changed, just the audio is converted (minutes, no video re-encode). Auto-convert also skips videos already in the chosen format (an H.265 file with an H.265 encoder) unless they are over the resolution cap.
 - **Parallel conversions**: up to 4 at once (default 1; only worth raising on a server with plenty of spare CPU and fast disks).
 
 </details>
@@ -92,8 +92,9 @@ Choose which libraries to convert, pick a format, set when it may run, and the p
 <details>
 <summary><b>🔊 Audio</b></summary>
 
-- Options are labelled by channel layout: same as source (keeps Dolby Atmos, TrueHD and DTS-HD untouched), AAC or AC3 stereo, AAC or AC3 5.1, or AAC 7.1.
+- Options: same as source (keeps Dolby Atmos, TrueHD and DTS-HD untouched), **plays everywhere, keeps surround** (keeps AAC stereo, AC3, E-AC3 and MP3; turns DTS, TrueHD, FLAC and AAC 5.1 into AC3 5.1, since most Rokus can't play AAC 5.1), AAC or AC3 stereo, AAC or AC3 5.1, or AAC 7.1.
 - Tracks already in the right format are copied, nothing is upmixed, and Atmos / DTS:X tracks are always copied when the container can hold them.
+- **Tools → Repair audio** finds tracks that make Jellyfin convert the sound while you watch (AAC 5.1 on most Rokus; optionally DTS, TrueHD and FLAC) and turns just those into AC3 5.1 or AAC. Video, subtitles and chapters are copied untouched, so each file takes minutes.
 - **Languages**: optionally keep only the languages you list (`eng, jpn`), dropping extras and commentary. Untagged tracks are kept, and if nothing matches nothing is removed.
 
 </details>
@@ -101,24 +102,24 @@ Choose which libraries to convert, pick a format, set when it may run, and the p
 <details>
 <summary><b>💬 Subtitles</b></summary>
 
-- **Three settings.** *Subtitles*: keep, burn one in, or remove. *Languages to keep*: e.g. `eng` (forced subtitles for foreign-language lines are always kept). *Look*:
+- **Three settings.** *Subtitles*: keep, burn one in, or remove. *Languages to keep*: e.g. `eng`. Forced subtitles and tracks with no language tag are always kept; `en-US`, `English`, or an untagged track titled "English" all count as `eng`, and kept tracks are labelled with their real language. *Look*:
   - **Original look**: styled subtitles (ASS/SSA: fonts, colours, positions) stay exactly as made; plain ones become SRT and follow your Jellyfin subtitle settings.
   - **Original look, plus a simple text copy**: also adds a plain version of the styled ones.
   - **Simple text only**: every subtitle follows your Jellyfin settings.
 - **MP4** can't hold styled subtitles or SRT, so they are written as files next to the video (`.ass`, `.srt`); picture subtitles stay as they are (inside MKV, or a `.sup` next to an MP4).
 - **Checked every time**: each kept track is compared with the original (canvas, every style's font, size, colours and position, every line and its timing, or the exact pictures) and the original is kept if anything changed. SRT is written without font tags, so it's drawn at your Jellyfin subtitle size.
 - **Subtitle-only changes** re-write just the subtitle tracks with a fast stream copy; video and audio aren't re-encoded.
-- **Tools → Repair giant subtitles** finds files older versions left with oversized subtitles and fixes them without re-encoding. **Tools → Check a title** shows any title's tracks, styles and fonts, and what your settings would do to them.
+- **Tools → Repair subtitles** finds subtitles that some players draw giant, invisible, off-screen or with stray codes (font, colour, transparency or position tags, mostly left by older versions) and fixes them without re-encoding. **Tools → Check a title** shows any title's tracks, styles and fonts, and what your settings would do to them.
 
 </details>
 
 <details>
 <summary><b>🎯 Suggestions, Quick apply and the settings check</b></summary>
 
-- **Quick apply** sets video, audio, subtitles and container to what a chosen Jellyfin app plays directly, based on [Jellyfin's codec support list](https://jellyfin.org/docs/general/clients/codec-support/). Roku, Android TV / Fire TV, Apple TV and Xbox are split into HD/older and 4K models. Quality, speed, languages and originals are left alone; nothing is saved until you press Save.
+- **Quick apply** sets video, audio, subtitles and container to what a chosen Jellyfin app plays directly, based on [Jellyfin's codec support list](https://jellyfin.org/docs/general/clients/codec-support/). Roku, Android TV / Fire TV, Apple TV and Xbox are split into HD/older and 4K models. Quality, speed, languages and originals are left alone; nothing is saved until you press Save all.
 - **One suggestion per dropdown**, aiming for files that play directly on as many players as possible. When your own playback points somewhere (Jellyfin's transcode reason for each play, plus its ffmpeg logs) the choice is marked "(suggested from your playback)"; hover to see why.
 - **Tools → Update suggestions** reads Jellyfin's newest transcode logs on demand (100 by default) with a progress bar and moves the marks.
-- **Settings check**: clashing settings (HDR with an H.264 encoder, a schedule with no time window...) are shown in bold red with a note above Save. Nothing is changed for you.
+- **Settings check**: clashing settings (HDR with an H.264 encoder, a schedule with no time window...) are shown in bold red with a note above Save all (which saves every tab at once). Nothing is changed for you.
 
 </details>
 
@@ -126,6 +127,7 @@ Choose which libraries to convert, pick a format, set when it may run, and the p
 <summary><b>⏰ Scheduling and streaming</b></summary>
 
 - Weekly time windows, blackout dates and low CPU priority.
+- **New videos first** (optional toggle): videos added to an Auto-convert library after you switch it on jump to the top of the queue, newest first, ahead of manual jobs and other libraries.
 - Conversions pause while anyone is watching (music can be ignored, and you choose whether a paused stream counts).
 - A finished file is never swapped in while that title is playing; it waits until playback stops.
 - A hung encode is stopped after a number of minutes of silence you set (default 30).
@@ -142,7 +144,7 @@ Choose which libraries to convert, pick a format, set when it may run, and the p
 5. If the original was deleted or removed from the library meanwhile, everything is discarded instead.
 6. Only then is the original replaced, and a copy is held for the days you chose (restore with one click from Settings → Original files).
 
-Also: hard-linked files can be replaced 1-for-1 so no space is wasted (or left alone), the converted file keeps the original's permissions, temporary files from a crash are cleaned up at the next start, and a half-finished in-place overwrite is restored from its backup. When a held original is deleted, subtitle files next to it (`Name.eng.srt`) go with it only in languages the converted video still has.
+Also: hard-linked files can be replaced 1-for-1 so no space is wasted (or left alone), the converted file keeps the original's permissions, temporary files from a crash are cleaned up at the next start, and a half-finished in-place overwrite is restored from its backup. Subtitle files next to a video (`Name.eng.srt`) are never deleted.
 
 No telemetry and no outbound network calls. The plugin only reads your media, Jellyfin's local transcode logs and its own playback sessions.
 
@@ -177,8 +179,8 @@ Five tabs. Longer tabs are split into sections that fold open and closed.
 | **Status** | On/off switch, Pause, what is converting now, time left and space saved. **Queue**: manual jobs and auto-convert library rows in one ordered list; reorder, stop, remove. **History**: every converted, skipped and failed file with the reason; retry failures. |
 | **Libraries** | One card per library: turn auto-convert on and optionally give it its own settings. Excluded items are listed below. |
 | **Convert titles** | Browse or search, tick titles, choose settings, add them to the queue. |
-| **Settings** | **Conversion settings** (Quick apply, video, audio, subtitles, file), **Original files** (checks, hold time, restore), **Schedule & performance** (time windows, pausing, priority, conversions at once). |
-| **Tools** | HandBrake check, Encoder test, Check a title, Update suggestions, Repair giant subtitles, Preview Auto-convert, Auto-convert housekeeping. |
+| **Settings** | **Conversion settings** (Quick apply, video, audio, subtitles, file), **Original files** (checks, hold time, restore), **Schedule & performance** (queue order, time windows, pausing, priority, conversions at once). |
+| **Tools** | HandBrake check, Encoder test, Check a title, Update suggestions, Repair subtitles, Repair audio, Preview Auto-convert, Auto-convert housekeeping. |
 
 </details>
 

@@ -11,7 +11,7 @@ using MediaBrowser.Controller.Library;
 namespace Jellyfin.Plugin.HandBrakeConverter.Services;
 
 /// <summary>A file the auto-convert will pick up, with the profile of the library it lives in.</summary>
-public record Pending(string ItemId, string Path, ConversionProfile Profile, string Library, string LibraryId = "");
+public record Pending(string ItemId, string Path, ConversionProfile Profile, string Library, string LibraryId = "", DateTime Added = default);
 
 /// <summary>
 /// Finds unconverted files in libraries with Auto-convert on. The expensive library query is cached and only redone when Jellyfin
@@ -79,11 +79,19 @@ public sealed class BacklogScanner
         }
 
         var maxFailures = Math.Max(1, cfg.MaxFailures);
-        return list!
+        return Ordered(list!, cfg)
             .Where(c => (libraryId == null || c.LibraryId == libraryId) && !_state.IsProcessed(c.ItemId, c.Path) && _state.FailureCount(c.Path) < maxFailures && File.Exists(c.Path))
             .Take(limit)
             .ToList();
     }
+
+    /// <summary>True when "New videos first" is on and Jellyfin added the file after it was switched on.</summary>
+    public static bool IsRecent(Pending p, PluginConfiguration cfg) =>
+        cfg.NewFirst && p.Added != default && cfg.NewFirstSince != default && p.Added.ToUniversalTime() >= cfg.NewFirstSince.ToUniversalTime();
+
+    /// <summary>New files first (newest first), then everything else in its usual order. In memory only, no disk access.</summary>
+    private static IEnumerable<Pending> Ordered(List<Pending> list, PluginConfiguration cfg) =>
+        !cfg.NewFirst ? list : list.OrderBy(p => IsRecent(p, cfg) ? 0 : 1).ThenByDescending(p => IsRecent(p, cfg) ? p.Added : DateTime.MinValue);
 
     /// <summary>A movie/episode is itself; a series or season expands to all of its episodes.</summary>
     public List<BaseItem> ExpandTargets(Guid id)
@@ -128,7 +136,7 @@ public sealed class BacklogScanner
 
                 if (cfg.Excluded.Any(x => x.Covers(path))) continue;
                 if (!File.Exists(path) || (minBytes > 0 && FileMeta.Length(path) < minBytes)) continue;
-                result.Add(new Pending(id, path, profile, lib.Name, lib.LibraryId));
+                result.Add(new Pending(id, path, profile, lib.Name, lib.LibraryId, it.DateCreated));
             }
         }
 

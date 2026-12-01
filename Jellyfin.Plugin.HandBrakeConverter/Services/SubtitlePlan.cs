@@ -9,10 +9,10 @@ namespace Jellyfin.Plugin.HandBrakeConverter.Services;
 /// <summary>One subtitle track of a file. <see cref="Index"/> counts subtitle tracks only (0 = the first one).</summary>
 /// <param name="TextScale">MOV_TEXT only: line height as a share of the picture height (font size / canvas height) when a player or Jellyfin
 /// draws it; about 0.05 is normal, 0 = not measured.</param>
-/// <param name="SizeTags">SRT only: the text carries font size tags (made by older versions), which some players draw giant.</param>
+/// <param name="SizeTags">SRT only: the text carries font, colour or position tags (made by older versions), which some players draw giant.</param>
 public sealed record SubStream(int Index, string Codec, string Language, bool Forced, string Title, double TextScale = 0, bool SizeTags = false)
 {
-    /// <summary>MOV_TEXT whose font size doesn't fit its canvas, or SRT with font size tags: drawn giant by some or all players.</summary>
+    /// <summary>MOV_TEXT whose font size doesn't fit its canvas, or SRT with font, colour or position tags: drawn giant by some or all players.</summary>
     public bool Giant => TextScale > 0.1 || SizeTags;
 }
 
@@ -83,7 +83,7 @@ public static class SubtitleSidecars
         {
             var t = sc.Track;
             var ext = "." + sc.Format;
-            var lang = string.IsNullOrWhiteSpace(t.Language) ? "und" : t.Language.ToLowerInvariant();
+            var lang = SubtitlePlanner.EffectiveLanguage(t);
             var title = (t.Title ?? string.Empty).ToLowerInvariant();
             var tag = (t.Forced ? ".forced" : string.Empty) + (title.Contains("sdh") || title.Contains("hearing") ? ".sdh" : string.Empty);
             var name = stem + "." + lang + tag;
@@ -142,6 +142,45 @@ public static class SubtitlePlanner
 
     private static bool IsUndetermined(string lang) => lang is "" or "und" or "unk" or "mis" or "zxx";
 
+    /// <summary>Full language names (and native names) as they appear in tags and track titles -> 3-letter code.</summary>
+    private static readonly Dictionary<string, string> Names = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["english"] = "eng", ["spanish"] = "spa", ["espanol"] = "spa", ["español"] = "spa", ["castellano"] = "spa", ["french"] = "fre", ["francais"] = "fre", ["français"] = "fre",
+        ["german"] = "ger", ["deutsch"] = "ger", ["japanese"] = "jpn", ["italian"] = "ita", ["italiano"] = "ita", ["portuguese"] = "por", ["portugues"] = "por",
+        ["português"] = "por", ["russian"] = "rus", ["chinese"] = "chi", ["korean"] = "kor", ["dutch"] = "dut", ["swedish"] = "swe"
+    };
+
+    /// <summary>One 3-letter code for a tag such as "eng", "en", "en-US", "en_GB" or "English"; "" when it isn't one we know.</summary>
+    private static string Code(string? tag)
+    {
+        var t = (tag ?? string.Empty).Trim().ToLowerInvariant();
+        var cut = t.IndexOfAny(new[] { '-', '_' });
+        if (cut > 0) t = t.Substring(0, cut);
+        if (Names.TryGetValue(t, out var n)) return n;
+        if (Aliases.TryGetValue(t, out var a)) return a[0];
+        return t.Length == 3 && t.All(char.IsLetter) ? t : string.Empty;
+    }
+
+    /// <summary>
+    /// The language a track really is: its tag, cleaned up ("en-US" -> "eng"), or for an untagged track a language named in its
+    /// title ("English", "ENG", "English [Full]"). "und" when nothing says. Used to pick tracks, label them and name subtitle files.
+    /// </summary>
+    public static string EffectiveLanguage(SubStream t)
+    {
+        var tag = (t.Language ?? string.Empty).Trim().ToLowerInvariant();
+        if (!IsUndetermined(tag)) { var c = Code(tag); return c.Length > 0 ? c : tag; }
+        foreach (var word in System.Text.RegularExpressions.Regex.Split(t.Title ?? string.Empty, @"[^\p{L}]+"))
+        {
+            if (Names.TryGetValue(word, out var n)) return n;
+            var w = word.ToLowerInvariant();
+            if (w.Length == 3 && Aliases.Values.Any(v => v.Contains(w))) return w;
+        }
+
+        return "und";
+    }
+
+    private static bool Wanted(SubStream t, HashSet<string> langs) => langs.Contains(EffectiveLanguage(t)) || langs.Contains((t.Language ?? string.Empty).ToLowerInvariant());
+
     /// <summary>The output codec for one kept text/picture track, or null when it cannot be stored in this container.</summary>
     public static string? OutCodec(string codec, HandBrakeSettings hb, bool mp4)
     {
@@ -170,16 +209,11 @@ public static class SubtitlePlanner
         if (langs.Count > 0)
         {
             var audio = audioLanguages == null ? null : new HashSet<string>(audioLanguages.SelectMany(l => ParseLanguages(l)), StringComparer.OrdinalIgnoreCase);
-            bool ForcedFits(SubStream s) => audio == null || IsUndetermined(s.Language.ToLowerInvariant()) || audio.Count == 0 || audio.Contains(s.Language.ToLowerInvariant());
-            var wanted = keep.Where(s => langs.Contains(s.Language.ToLowerInvariant()) || (hb.SubtitleKeepForced && s.Forced && ForcedFits(s))).ToList();
-            if (wanted.Count == 0)
-            {
-                // None in the chosen languages: undetermined ones are the best guess; if even those are missing, leave the list alone
-                // rather than strip every subtitle from the file.
-                wanted = keep.Where(s => IsUndetermined(s.Language.ToLowerInvariant())).ToList();
-                if (wanted.Count == 0) { wanted = keep; note = " (none in the chosen languages, so all kept)"; }
-                else note = " (none in the chosen languages, so the undetermined ones were kept)";
-            }
+            bool ForcedFits(SubStream s) => audio == null || EffectiveLanguage(s) == "und" || audio.Count == 0 || audio.Contains(EffectiveLanguage(s));
+            // Tracks whose language isn't stated are always kept: they are often the main (or only) subtitles of the file, and
+            // dropping one can't be undone, while keeping an extra track costs almost nothing.
+            var wanted = keep.Where(s => Wanted(s, langs) || EffectiveLanguage(s) == "und" || (hb.SubtitleKeepForced && s.Forced && ForcedFits(s))).ToList();
+            if (wanted.Count == 0) { wanted = keep; note = " (none in the chosen languages, so all kept)"; }
 
             keep = wanted;
         }
@@ -227,7 +261,7 @@ public static class SubtitlePlanner
         if (mp4) inside = inside.OrderByDescending(s => s.Forced).ToList();
 
         var codecs = inside.Select(s => OutCodec(s.Codec, hb, mp4)!).ToList();
-        // SRT that carries font size tags is rewritten without them (see SubtitleCheck.CleanSrt), even though it is already SRT.
+        // SRT that carries font, colour or position tags is rewritten without them (see SubtitleCheck.CleanSrt), even though it is already SRT.
         var work = inside.Count != streams.Count || inside.Where((s, i) => !AlreadyRight(s.Codec, codecs[i]) || (s.SizeTags && codecs[i] == "srt")).Any();
         var forced = keep.Count(s => s.Forced);
         var sb = new StringBuilder();
@@ -289,9 +323,11 @@ public static class SubtitleMux
         for (var i = 0; i < plan.Keep.Count; i++)
         {
             a.Add($"-c:s:{i}"); a.Add(extra.ContainsKey(i) ? "copy" : plan.OutCodecs[i]);
+            // Every kept track is labelled with its real language (an untagged "English" track becomes eng, "en-US" becomes eng),
+            // so Jellyfin and players list it by name instead of "Unknown".
+            a.Add($"-metadata:s:s:{i}"); a.Add("language=" + SubtitlePlanner.EffectiveLanguage(plan.Keep[i]));
             if (!extra.ContainsKey(i)) continue;
-            // a separate file carries no language or title: give the track the original's
-            a.Add($"-metadata:s:s:{i}"); a.Add("language=" + (plan.Keep[i].Language.Length > 0 ? plan.Keep[i].Language : "und"));
+            // a separate file carries no title: give the track the original's
             if (plan.Keep[i].Title.Length > 0) { a.Add($"-metadata:s:s:{i}"); a.Add("title=" + plan.Keep[i].Title); }
         }
 

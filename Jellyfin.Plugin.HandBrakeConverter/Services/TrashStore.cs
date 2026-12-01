@@ -177,14 +177,9 @@ public class TrashStore
     /// <param name="withRelated">also delete the subtitle files recorded with the entry (not when the original is being restored).</param>
     private void Remove(TrashEntry e, bool withRelated = true)
     {
-        if (withRelated)
-        {
-            foreach (var f in e.RelatedFiles)
-            {
-                try { if (File.Exists(f)) File.Delete(f); }
-                catch (Exception ex) { _log.LogWarning(ex, "Could not remove related file {Path}", f); }
-            }
-        }
+        // Subtitle files next to a video are never deleted: they still belong to the converted file (same name), and an external
+        // track can differ from the one inside (SDH, better timing). Lists recorded by older versions (RelatedFiles) are ignored.
+        _ = withRelated;
 
         try
         {

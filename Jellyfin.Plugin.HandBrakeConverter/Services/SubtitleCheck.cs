@@ -113,18 +113,23 @@ public static class SubtitleCheck
         return times.Count == 0 ? new TextCues(0, TimeSpan.Zero, TimeSpan.Zero) : new TextCues(times.Count, times.Min(), times.Max());
     }
 
-    private static readonly Regex FontTag = new(@"</?font\b[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex SizedFont = new(@"<font\b[^>]*\bsize\s*=", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex FontTag = new(@"</?(font|span)\b[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex Override = new(@"\{(\\[^}]*)\}", RegexOptions.Compiled);
+    private static readonly Regex Align = new(@"\\an[1-9]", RegexOptions.Compiled);
 
     /// <summary>
-    /// Plain text has no business carrying a font: ffmpeg copies the font name, size and colour of styled or MOV_TEXT subtitles into SRT
-    /// as &lt;font&gt; tags, and players that honour them draw the text giant. Removing them leaves the text at the size set in Jellyfin;
-    /// italics, bold and underline stay.
+    /// Plain text has no business carrying a look of its own. ffmpeg copies the font name, size and colour of styled or MOV_TEXT
+    /// subtitles into SRT as &lt;font&gt; tags, and styled-subtitle commands ({\fs60}, {\c&amp;H000000&amp;}, {\alpha&amp;HFF&amp;}, {\pos(...)})
+    /// can be left in the text. Depending on the player they make text giant, black on black, see-through, off-screen, or show up as
+    /// raw characters (Roku is the usual victim; phones mostly ignore them). Removing them leaves the text at the look set in Jellyfin;
+    /// italics, bold, underline and "show at the top" ({\an8}) stay.
     /// </summary>
-    public static string CleanSrt(string text) => FontTag.Replace(text, string.Empty);
+    public static string CleanSrt(string text) =>
+        Override.Replace(FontTag.Replace(text, string.Empty), m => Align.Match(m.Groups[1].Value) is { Success: true } a ? "{" + a.Value + "}" : string.Empty);
 
-    /// <summary>SRT text with font size tags (from older conversions), which some players draw giant.</summary>
-    public static bool HasSizeTags(string text) => SizedFont.IsMatch(text);
+    /// <summary>True when the SRT text carries any of the markup <see cref="CleanSrt"/> removes (a lone {\anN} doesn't count).</summary>
+    public static bool HasProblemTags(string text) =>
+        FontTag.IsMatch(text) || Override.Matches(text).Any(m => !System.Text.RegularExpressions.Regex.IsMatch(m.Groups[1].Value, @"^\\an[1-9]$"));
 
     /// <summary>Line height as a share of the picture height: the biggest style font size over the canvas height (ASS default 288).</summary>
     public static double Scale(AssLook look) =>

@@ -63,6 +63,12 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>How many files are converted at the same time (1 to 4). Leave at 1 unless the server has plenty of spare CPU and disk speed.</summary>
     public int ParallelJobs { get; set; } = 1;
 
+    /// <summary>Videos added to an Auto-convert library after this was switched on go to the top of the queue, newest first.</summary>
+    public bool NewFirst { get; set; }
+
+    /// <summary>When <see cref="NewFirst"/> was switched on (UTC); videos Jellyfin added from then on count as new. Set by the settings page.</summary>
+    public DateTime NewFirstSince { get; set; }
+
     /// <summary>An encode that prints nothing for this many minutes is treated as hung and stopped. 0 = never.</summary>
     public int StallMinutes { get; set; } = 30;
 

@@ -185,7 +185,7 @@ public sealed class ConversionService : BackgroundService
     /// <summary>
     /// Looks through every MP4 and MKV in the libraries for subtitles older versions made giant: MOV_TEXT that keeps a styled track's
     /// font size on a much smaller canvas (a line can fill a quarter of the screen), and SRT, inside the file or next to it, carrying
-    /// font size tags. Runs in the background.
+    /// font, colour or position tags. Runs in the background.
     /// </summary>
     public bool StartGiantScan()
     {
@@ -217,11 +217,11 @@ public sealed class ConversionService : BackgroundService
                         var worst = info.Subs!.Select(s => s.TextScale).DefaultIfEmpty(0).Max();
                         if (worst > 0.1) why.Add($"MOV_TEXT lines {worst:P0} of the picture height");
                         var tagged = info.Subs!.Count(s => s.SizeTags);
-                        if (tagged > 0) why.Add($"{tagged} SRT track(s) with font size tags");
+                        if (tagged > 0) why.Add($"{tagged} SRT track(s) with font, colour or position tags");
                     }
 
                     var tagged2 = TaggedSidecars(f);
-                    if (tagged2.Count > 0) why.Add($"{tagged2.Count} .srt file(s) with font size tags");
+                    if (tagged2.Count > 0) why.Add($"{tagged2.Count} .srt file(s) with font, colour or position tags");
                     if (why.Count > 0) lock (_giantLock) _giant.Found.Add(new GiantFile(f, string.Join(", ", why)));
                 }
                 catch (Exception ex) { _log.LogDebug(ex, "Could not check the subtitles of {File}", f); }
@@ -229,7 +229,7 @@ public sealed class ConversionService : BackgroundService
                 lock (_giantLock) _giant.Checked++;
             }
 
-            lock (_giantLock) _giant.Message = _giant.Found.Count == 0 ? "No giant subtitles found." : $"{_giant.Found.Count} file(s) with giant subtitles.";
+            lock (_giantLock) _giant.Message = _giant.Found.Count == 0 ? "No problem subtitles found." : $"{_giant.Found.Count} file(s) with problem subtitles.";
         }
         catch (Exception ex)
         {
@@ -242,13 +242,13 @@ public sealed class ConversionService : BackgroundService
         }
     }
 
-    /// <summary>The .srt files next to a video that carry font size tags.</summary>
+    /// <summary>The .srt files next to a video that carry font, colour or position tags.</summary>
     private static List<string> TaggedSidecars(string video)
     {
         var result = new List<string>();
         foreach (var s in SubtitleSidecars.FilesNextTo(video).Where(x => x.EndsWith(".srt", StringComparison.OrdinalIgnoreCase)))
         {
-            try { if (SubtitleCheck.HasSizeTags(File.ReadAllText(s))) result.Add(s); } catch { }
+            try { if (SubtitleCheck.HasProblemTags(File.ReadAllText(s))) result.Add(s); } catch { }
         }
 
         return result;
@@ -284,6 +284,250 @@ public sealed class ConversionService : BackgroundService
         return added;
     }
 
+    // ------------------------------------------------------------------ audio-only repair (no video re-encode)
+
+    /// <summary>Progress and result of Tools > Repair audio.</summary>
+    public sealed class AudioScan
+    {
+        public bool Running { get; set; }
+        public int Checked { get; set; }
+        public int Total { get; set; }
+        public string Scope { get; set; } = "aac";
+        public List<GiantFile> Found { get; set; } = new();
+        public string Message { get; set; } = string.Empty;
+    }
+
+    private readonly object _audioLock = new();
+    private AudioScan _audio = new();
+
+    public AudioScan AudioStatus()
+    {
+        lock (_audioLock) return new AudioScan { Running = _audio.Running, Checked = _audio.Checked, Total = _audio.Total, Scope = _audio.Scope, Found = _audio.Found.ToList(), Message = _audio.Message };
+    }
+
+    /// <summary>One audio track to re-encode: 0-based among the file's audio tracks, the target codec ("ac3" or "aac"), channels and kbps.</summary>
+    internal sealed record AudioFix(int Index, AudioStream Track, string Codec, int Channels, int Bitrate);
+
+    /// <summary>
+    /// Tools > Repair audio: the tracks to rewrite. "aac": only AAC with more than two channels, which most Rokus can't play. "all": also
+    /// anything outside AAC stereo, AC3, E-AC3 and MP3 (DTS, TrueHD, FLAC, PCM, Opus...). Surround becomes AC3 5.1, stereo/mono AAC.
+    /// AC3, E-AC3 (including Atmos in E-AC3) and MP3 are never touched.
+    /// </summary>
+    internal static List<AudioFix> AudioFixes(IReadOnlyList<AudioStream>? audio, string scope, int stereoBitrate = 160)
+    {
+        var list = new List<AudioFix>();
+        if (audio == null) return list;
+        for (var i = 0; i < audio.Count; i++)
+        {
+            var t = audio[i];
+            var c = t.Codec.ToLowerInvariant();
+            var surround = t.Channels > 2;
+            if (c is "ac3" or "eac3" or "mp3" || (c == "aac" && !surround)) continue;
+            if (c != "aac" && scope != "all") continue;
+            list.Add(surround ? new AudioFix(i, t, "ac3", Math.Min(6, t.Channels), 448)
+                : new AudioFix(i, t, "aac", Math.Max(1, t.Channels), t.Channels <= 1 ? Math.Max(64, stereoBitrate / 2) : stereoBitrate));
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// The tracks the audio settings would change, decided exactly as a full conversion decides them (HandBrakeArgs.AudioTrack): tracks
+    /// it would copy stay as they are, the rest get its codec, channels and bitrate. Null when a track would need something ffmpeg
+    /// here can't match (an encoder other than AAC/AC3), so the caller falls back to a full conversion.
+    /// </summary>
+    internal static List<AudioFix>? AudioFixesFor(IReadOnlyList<AudioStream>? audio, HandBrakeSettings hb, bool mp4)
+    {
+        var list = new List<AudioFix>();
+        if (audio == null) return list;
+        for (var i = 0; i < audio.Count; i++)
+        {
+            var (enc, mix, rate) = HandBrakeArgs.AudioTrack(hb, audio[i], mp4);
+            if (enc == "copy") continue;
+            var codec = enc switch { "av_aac" => "aac", "ac3" => "ac3", _ => null };
+            if (codec == null) return null;
+            var ch = mix switch { "mono" => 1, "stereo" => 2, "5point1" => 6, "7point1" => 8, _ => Math.Max(1, audio[i].Channels) };
+            list.Add(new AudioFix(i, audio[i], codec, Math.Min(ch, Math.Max(1, audio[i].Channels)), rate));
+        }
+
+        return list;
+    }
+
+    private static string Layout(int ch) => ch > 2 ? (ch - 1) + ".1" : ch == 1 ? "mono" : "stereo";
+
+    private static string AudioFixLabel(IEnumerable<AudioFix> fixes) =>
+        string.Join(", ", fixes.Select(f => $"track {f.Index + 1} {f.Track.Codec.ToUpperInvariant()} {Layout(f.Track.Channels)} → {f.Codec.ToUpperInvariant()} {Layout(f.Channels)}"));
+
+    /// <summary>Looks through every MP4 and MKV in the libraries for audio few players can play directly. Runs in the background.</summary>
+    public bool StartAudioScan(string scope)
+    {
+        lock (_audioLock)
+        {
+            if (_audio.Running) return false;
+            _audio = new AudioScan { Running = true, Scope = scope == "all" ? "all" : "aac", Message = "Listing video files…" };
+        }
+
+        _ = Task.Run(AudioScanAsync);
+        return true;
+    }
+
+    private async Task AudioScanAsync()
+    {
+        try
+        {
+            string scope;
+            var files = LibraryVideoFiles();
+            lock (_audioLock) { _audio.Total = files.Count; _audio.Message = "Checking the audio…"; scope = _audio.Scope; }
+            foreach (var f in files)
+            {
+                try
+                {
+                    var info = await _probe.ProbeAsync(f, CancellationToken.None).ConfigureAwait(false);
+                    var fixes = AudioFixes(info?.Audio, scope);
+                    if (fixes.Count > 0) lock (_audioLock) _audio.Found.Add(new GiantFile(f, AudioFixLabel(fixes)));
+                }
+                catch (Exception ex) { _log.LogDebug(ex, "Could not check the audio of {File}", f); }
+
+                lock (_audioLock) _audio.Checked++;
+            }
+
+            lock (_audioLock) _audio.Message = _audio.Found.Count == 0 ? "No audio that needs fixing." : $"{_audio.Found.Count} file(s) with audio to fix.";
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Audio scan failed");
+            lock (_audioLock) _audio.Message = "The scan stopped: " + ex.Message;
+        }
+        finally
+        {
+            lock (_audioLock) _audio.Running = false;
+        }
+    }
+
+    /// <summary>Queues an audio repair for every file the scan found. Returns how many were added.</summary>
+    public int QueueAudioRepairs()
+    {
+        var st = AudioStatus();
+        var profile = System.Text.Json.JsonSerializer.Deserialize<ConversionProfile>(System.Text.Json.JsonSerializer.Serialize(Cfg.Defaults)) ?? new ConversionProfile();
+        profile.DeleteOriginal = true; // the repaired file takes the place of the old one (which is held like any replaced original)
+        var jobs = st.Found.Select(g =>
+        {
+            var itemId = string.Empty;
+            try { itemId = _library.FindByPath(g.Path, false)?.Id.ToString("N") ?? string.Empty; } catch { }
+            return new Job { Path = g.Path, ItemId = itemId, Title = Path.GetFileNameWithoutExtension(g.Path) + " (audio repair)", Kind = "audio", AudioScope = st.Scope, IgnoreSchedule = true, Profile = profile };
+        }).ToList();
+        var (added, _) = _jobs.Add(jobs);
+        _watcher.Wake();
+        return added;
+    }
+
+    /// <summary>ffmpeg arguments: everything copied, only the listed audio tracks re-encoded. Subtitle default flags are cleared (MP4 would
+    /// otherwise switch the first one on by itself); forced tracks stay forced.</summary>
+    internal static List<string> AudioFixArgs(string src, string output, IReadOnlyList<AudioFix> fixes, IReadOnlyList<SubStream>? subs, bool mp4)
+    {
+        var a = new List<string> { "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-map", "0", "-map", "-0:d?", "-c", "copy" };
+        foreach (var f in fixes)
+        {
+            a.AddRange(new[] { $"-c:a:{f.Index}", f.Codec, $"-b:a:{f.Index}", f.Bitrate.ToString(System.Globalization.CultureInfo.InvariantCulture) + "k" });
+            if (f.Channels != f.Track.Channels) a.AddRange(new[] { $"-ac:a:{f.Index}", f.Channels.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        }
+
+        if (subs != null) for (var i = 0; i < subs.Count; i++) { a.Add($"-disposition:s:{i}"); a.Add(subs[i].Forced ? "forced" : "0"); }
+        a.Add("-f"); a.Add(mp4 ? "mp4" : "matroska");
+        a.Add(output);
+        return a;
+    }
+
+    /// <summary>Tools > Repair audio, one queued file.</summary>
+    private async Task<bool> RepairAudioAsync(Work w, CancellationToken ct)
+    {
+        var info = await _probe.ProbeAsync(w.Path, ct).ConfigureAwait(false);
+        if (info == null) { Fail(w, "Could not read the file with ffprobe."); return true; }
+        var (hb, _) = ResolveContainer(w.Profile, w.Path);
+        return await AudioOnlyAsync(w, hb, info, AudioFixes(info.Audio, w.Job?.AudioScope ?? "aac", Math.Clamp(hb.AudioBitrate, 64, 320)), null, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Re-encodes only the given audio tracks: video, subtitles, chapters and the container stay exactly as they are, so it takes
+    /// minutes, never hours. Checked like any conversion before it replaces the file, and the previous file is held for the usual
+    /// number of days. <paramref name="newSignature"/>: when set (a queued title whose audio setting changed), the file is recorded as
+    /// converted with the new settings afterwards.
+    /// </summary>
+    private async Task<bool> AudioOnlyAsync(Work w, HandBrakeSettings hb, MediaInfo info, List<AudioFix> fixes, string? newSignature, CancellationToken ct)
+    {
+        var cfg = Cfg; var target = w.Path;
+        var ffmpeg = _probe.FfmpegPath();
+        if (ffmpeg == null) { Fail(w, "ffmpeg was not found, so the audio can't be changed."); return true; }
+        if (fixes.Count == 0)
+        {
+            var why = newSignature != null ? "The audio already matches the new audio setting; nothing to change." : "Audio already plays on nearly every player; nothing to repair.";
+            if (newSignature != null) _state.MarkProcessed(w.ItemId, target, target, 0, newSignature);
+            if (w.Job != null) _jobs.SetStatus(w.Job.Id, "Skipped", why);
+            Record(w, "Skipped", why);
+            _board.Rest("Idle", why);
+            return true;
+        }
+
+        var mp4 = IsMp4(Path.GetExtension(target));
+        var size = FileMeta.Length(target);
+        var keepDays = Math.Max(0, cfg.KeepReplacedDays);
+        var space = CheckSpace(cfg, Path.GetDirectoryName(target)!, target, size, keepDays > 0);
+        if (space != null) { _board.Rest("Waiting", space); return false; }
+
+        var label = AudioFixLabel(fixes);
+        var plan = new Plan(w, hb, target, target, target + ".hbtmp", size, keepDays, info);
+        TryDelete(plan.Temp);
+        _state.TrackTemp(plan.Temp);
+        WatchItem(plan);
+        try
+        {
+            if (w.Job != null) _jobs.SetStatus(w.Job.Id, "Running");
+            _board.Set(s => { s.State = "Encoding"; s.Message = "Changing audio only (video is not touched)…"; s.CurrentFile = target; s.CurrentJobId = w.Job?.Id ?? string.Empty; s.Progress = 50; s.Eta = string.Empty; s.Suspended = false; s.Origin = w.Origin; });
+            _log.LogInformation("{Target}: changing audio only ({Label})", target, label);
+
+            var (ok, tail) = await RunFfmpegAsync(ffmpeg, AudioFixArgs(target, plan.Temp, fixes, info.Subs, mp4), w.Job, ct).ConfigureAwait(false);
+            if (!ok || !File.Exists(plan.Temp) || new FileInfo(plan.Temp).Length < 100_000)
+            {
+                TryDelete(plan.Temp);
+                if (w.Job != null && _jobs.IsCancelRequested(w.Job.Id)) { _jobs.SetStatus(w.Job.Id, "Cancelled"); Record(w, "Skipped", "Stopped by you"); _board.Rest("Idle", "Cancelled."); }
+                else Fail(w, "Could not change the audio (ffmpeg): " + tail, plan.Clock.Elapsed.TotalSeconds);
+                return true;
+            }
+
+            var result = await _probe.ProbeAsync(plan.Temp, ct).ConfigureAwait(false);
+            var bad = result == null ? "Could not read the new file with ffprobe, so it was not used (the file was left as it was)."
+                : ResultCheck.Problem(info, result, hb, mp4, info.SubtitleTracks);
+            if (bad == null && result!.Audio != null && fixes.Any(f => f.Index >= result.Audio.Count || !result.Audio[f.Index].Codec.Equals(f.Codec, StringComparison.OrdinalIgnoreCase)))
+                bad = "The new file's audio isn't what was planned; discarded it and kept the file as it was.";
+            if (bad != null) { TryDelete(plan.Temp); Fail(w, bad, plan.Clock.Elapsed.TotalSeconds); return true; }
+
+            if (!await WaitForViewersAsync(plan, ct).ConfigureAwait(false)) return true;
+            if (SourceGone(plan)) return true;
+            TrashEntry? held = null;
+            FileMeta.CopyAccess(target, plan.Temp);
+            try
+            {
+                if (keepDays > 0) held = _trash.Add(target, keepDays, HoldingFolder(cfg, target));
+                File.Move(plan.Temp, target, true);
+            }
+            catch (Exception ex)
+            {
+                TryDelete(plan.Temp);
+                Fail(w, "Could not finalise the audio change: " + ex.Message, plan.Clock.Elapsed.TotalSeconds);
+                return true;
+            }
+
+            var newSize = new FileInfo(target).Length;
+            if (newSignature != null) _state.MarkProcessed(w.ItemId, target, target, 0, newSignature);
+            if (w.Job != null) _jobs.SetStatus(w.Job.Id, "Done");
+            Record(w, "Converted", "Audio only, video and subtitles untouched: " + label + (held != null ? $"; previous file held {keepDays} days" : string.Empty), size, newSize, plan.Clock.Elapsed.TotalSeconds, Path.GetFileName(target));
+            _board.Rest("Idle", "Changed the audio of " + Path.GetFileName(target));
+            try { _library.QueueLibraryScan(); } catch (Exception ex) { _log.LogWarning(ex, "Library scan request failed"); }
+            return true;
+        }
+        finally { UnwatchItem(); _state.UntrackTemp(plan.Temp); }
+    }
+
     /// <summary>
     /// A subtitle repair: the file keeps its video, audio and container; its text subtitles are rewritten by today's rules (plain text
     /// as .srt files next to an MP4, drawn by the player at its normal size). Every language is kept. Never re-encodes.
@@ -313,7 +557,7 @@ public sealed class ConversionService : BackgroundService
 
         if (cleaned > 0)
         {
-            var done = $"Removed font size tags from {cleaned} subtitle file(s) next to it; the video file was already fine.";
+            var done = $"Removed font, colour or position tags from {cleaned} subtitle file(s) next to it; the video file was already fine.";
             if (w.Job != null) _jobs.SetStatus(w.Job.Id, "Done");
             Record(w, "Converted", done, new FileInfo(w.Path).Length, new FileInfo(w.Path).Length, 0, Path.GetFileName(w.Path));
             _board.Rest("Idle", done);
@@ -344,7 +588,6 @@ public sealed class ConversionService : BackgroundService
         public string LinkNote { get; init; } = string.Empty;
         public bool InPlace { get; init; }
         public TrashEntry? Held { get; set; }
-        public List<string> OriginalSubFiles { get; set; } = new();
         public int[]? AudioTracks { get; init; }
         public IReadOnlyList<AudioStream>? AudioStreams { get; init; }
         public bool Deinterlace { get; init; }
@@ -421,8 +664,8 @@ public sealed class ConversionService : BackgroundService
         var cfg = Cfg;
         if (CurrentLane.Id == 0) { try { _trash.Purge(); } catch (Exception ex) { _log.LogWarning(ex, "Trash purge failed"); } }
 
-        if (!cfg.Enabled) { _board.Rest("Disabled", "Turned off (master switch on the Overview tab)."); return false; }
-        if (_state.Paused) { _board.Rest("Paused", "Paused. Press Continue on the Overview tab to resume."); return false; }
+        if (!cfg.Enabled) { _board.Rest("Disabled", "Turned off (master switch on the Status tab)."); return false; }
+        if (_state.Paused) { _board.Rest("Paused", "Paused. Press Continue on the Status tab to resume."); return false; }
 
         var inWindow = ScheduleEvaluator.IsAllowed(DateTime.Now, cfg);
         SyncAutoEntries(cfg);
@@ -433,7 +676,15 @@ public sealed class ConversionService : BackgroundService
         string? claimed = null;
         lock (_claimLock)
         {
-            foreach (var e in _jobs.Entries())
+            // "New videos first": a newly added Auto-convert file goes before everything else in the queue.
+            if (inWindow && cfg.NewFirst
+                && _backlog.FindPending(cfg, _claims.Count + 1).FirstOrDefault(p => !_claims.ContainsKey(p.Path)) is { } fresh
+                && BacklogScanner.IsRecent(fresh, cfg))
+            {
+                auto = fresh;
+            }
+
+            if (auto == null) foreach (var e in _jobs.Entries())
             {
                 if (e.IsAuto)
                 {
@@ -473,10 +724,18 @@ public sealed class ConversionService : BackgroundService
             return false;
         }
 
+        // Repairs only use ffmpeg (never HandBrake), so they don't depend on HandBrake being found or on the chosen encoder.
+        if (manual is { Kind: "subs" or "audio" })
+        {
+            var rw = new Work(manual.ItemId, manual.Path, manual.Profile, manual, "queue");
+            if (!File.Exists(rw.Path)) { Fail(rw, "Source file not found: " + rw.Path); return true; }
+            return manual.Kind == "subs" ? await RepairSubtitlesAsync(rw, ct).ConfigureAwait(false) : await RepairAudioAsync(rw, ct).ConfigureAwait(false);
+        }
+
         var launcher = _locator.Resolve(cfg.HandBrakePath);
         if (launcher == null)
         {
-            _board.Set(s => { s.State = "Error"; s.Message = "HandBrakeCLI not found. Install it on the server with: sudo apt install handbrake-cli (see the HandBrake section on the Overview tab)."; });
+            _board.Set(s => { s.State = "Error"; s.Message = "HandBrakeCLI not found. Install it on the server with: sudo apt install handbrake-cli (see Tools > HandBrake)."; });
             return false;
         }
 
@@ -492,7 +751,7 @@ public sealed class ConversionService : BackgroundService
         var available = await _caps.EncodersAsync(launcher, ct).ConfigureAwait(false);
         if (available.Count > 0 && !available.Contains(encoder, StringComparer.OrdinalIgnoreCase))
         {
-            var why = $"The encoder '{encoder}' is not available in this HandBrake. Pick another under Conversion settings > Video encoder (Tools > Encoder test shows the ones that work here).";
+            var why = $"The encoder '{encoder}' is not available in this HandBrake. Pick another under Settings > Conversion settings > Video encoder (Tools > Encoder test shows the ones that work here).";
             if (work.Job != null) Fail(work, why); else _board.Rest("Error", why);
             return work.Job != null;
         }
@@ -512,6 +771,7 @@ public sealed class ConversionService : BackgroundService
         _stopAuto = false; // a stop request only ever applies to the automatic conversion that was running when it was made
         if (!File.Exists(src)) { Fail(w, "Source file not found: " + src); return true; }
         if (w.Job is { Kind: "subs" }) return await RepairSubtitlesAsync(w, ct).ConfigureAwait(false);
+        if (w.Job is { Kind: "audio" }) return await RepairAudioAsync(w, ct).ConfigureAwait(false);
         if (VideoFiles.Unsupported(src, out var unsupportedWhy))
         {
             var msg = "Left alone: " + unsupportedWhy + ", which this plugin cannot convert.";
@@ -541,6 +801,16 @@ public sealed class ConversionService : BackgroundService
             Record(w, "Skipped", why);
             _board.Rest("Idle", why);
             return true;
+        }
+
+        // Converted before with the same settings except the audio (e.g. AAC 5.1 changed to "Plays everywhere")? Then only the audio
+        // is changed, which takes minutes instead of a full re-encode. Needs the same file type (a container change rewrites the file).
+        if (w.Job is { Force: false } && knownSig != null && _state.IsProcessed(w.ItemId, src)
+            && string.Equals(ext, Path.GetExtension(src), StringComparison.OrdinalIgnoreCase) && SameButAudio(knownSig, hb))
+        {
+            var ainfo = await _probe.ProbeAsync(src, ct).ConfigureAwait(false);
+            var afix = ainfo == null ? null : AudioFixesFor(ainfo.Audio, hb, IsMp4(ext));
+            if (ainfo != null && afix != null) return await AudioOnlyAsync(w, hb, ainfo, afix, signature, ct).ConfigureAwait(false);
         }
 
         var dir = Path.GetDirectoryName(src)!;
@@ -683,11 +953,9 @@ public sealed class ConversionService : BackgroundService
             if (sidecars.Count > 0) plan.SidecarNote = $"; {sidecars.Count} subtitle file(s) written next to it";
         }
 
-        if (profile.DeleteOriginal) plan.OriginalSubFiles = SubtitleSidecars.FilesNextTo(src);
         Swap(plan, outSize, cfg);
         var swapped = File.Exists(plan.Final) && !File.Exists(plan.Temp);
         FinishSidecars(sidecars, swapped);
-        if (swapped) AttachRelatedSubtitles(plan, sidecars.Where(x => File.Exists(x.Final)).Select(x => x.Final));
         if (swapped && !profile.DeleteOriginal) CopySubtitleFiles(plan.Source, plan.Final);
         return true;
     }
@@ -700,7 +968,7 @@ public sealed class ConversionService : BackgroundService
     {
         if (info == null || !(info.IsHdr || info.DolbyVision) || hb.HdrMode == "ignore") return null;
         var kind = info.DolbyVision ? "a Dolby Vision" : "an HDR";
-        if (hb.HdrMode != "keep") return $"Left alone: this is {kind} video and HDR videos are set to be skipped (Conversion settings > Video > HDR videos).";
+        if (hb.HdrMode != "keep") return $"Left alone: this is {kind} video and HDR videos are set to be skipped (Settings > Conversion settings > HDR videos).";
         if (info.DolbyVision) return "Left alone: Dolby Vision can't be kept by a re-encode (change 'HDR videos' to convert it anyway).";
 
         var tenBit = HandBrakeArgs.TenBit(hb.Encoder);
@@ -962,7 +1230,7 @@ public sealed class ConversionService : BackgroundService
 
     /// <summary>
     /// Measures how big each MOV_TEXT track is drawn (<see cref="SubStream.TextScale"/>; only reported, never decides anything) and finds
-    /// SRT tracks carrying font size tags from older versions (<see cref="SubStream.SizeTags"/>; those are rewritten without the tags).
+    /// SRT tracks carrying font, colour or position tags from older versions (<see cref="SubStream.SizeTags"/>; those are rewritten without the tags).
     /// </summary>
     private async Task<MediaInfo> MeasureTextAsync(string path, MediaInfo info, CancellationToken ct)
     {
@@ -976,7 +1244,7 @@ public sealed class ConversionService : BackgroundService
         return info with
         {
             Subs = info.Subs!.Select(t => !heads.TryGetValue(t.Index, out var h) ? t
-                : IsSrt(t.Codec) ? t with { SizeTags = SubtitleCheck.HasSizeTags(h) }
+                : IsSrt(t.Codec) ? t with { SizeTags = SubtitleCheck.HasProblemTags(h) }
                 : t with { TextScale = SubtitleCheck.Scale(SubtitleCheck.ParseAss(h)) }).ToList()
         };
     }
@@ -1215,29 +1483,6 @@ public sealed class ConversionService : BackgroundService
             }
             catch (Exception ex) { _log.LogWarning(ex, "Could not clean up {File}", path); }
         }
-    }
-
-    /// <summary>
-    /// Replace mode: the subtitle files that sat next to the original are deleted together with the held original, but only the ones
-    /// whose language the converted video still has (inside it, or as a subtitle file written for it). Anything else stays.
-    /// </summary>
-    private void AttachRelatedSubtitles(Plan p, IEnumerable<string> writtenFiles)
-    {
-        var held = p.Held;
-        if (p.OriginalSubFiles.Count == 0 || (held == null && p.KeepDays > 0)) return;
-        try
-        {
-            var langs = new List<string>();
-            var finalStem = Path.GetFileNameWithoutExtension(p.Final);
-            if (p.SubPlan != null) { langs.AddRange(p.SubPlan.Keep.Select(s => s.Language)); langs.AddRange(writtenFiles.Select(f => SubtitleSidecars.LanguageOf(f, finalStem))); }
-            else if (p.HandBrake.SubtitleMode == "keep" && p.SourceInfo?.Subs != null) langs.AddRange(p.SourceInfo.Subs.Select(s => s.Language));
-            var stem = Path.GetFileNameWithoutExtension(p.Source);
-            var covered = SubtitleSidecars.Covered(p.OriginalSubFiles, stem, langs);
-            if (covered.Count == 0) return;
-            if (held != null) _trash.SetRelated(held.Id, covered);
-            else foreach (var f in covered) TryDelete(f); // nothing is held, so they go right away with the old file
-        }
-        catch (Exception ex) { _log.LogWarning(ex, "Could not note the subtitle files that belong to {Src}", p.Source); }
     }
 
     /// <summary>Moves the finished subtitle files into place (when the video was swapped in), or throws them away.</summary>
@@ -1668,6 +1913,27 @@ public sealed class ConversionService : BackgroundService
         var c = hb.Clone();
         if (c.SubtitleMode != "burn") c.SubtitleMode = "none";
         return Hash(c);
+    }
+
+    private static readonly string[] AudioModes = { "copy", "compat", "aac", "ac3", "aac_51", "ac3_51", "aac_71" };
+    private static readonly int[] AudioRates = { 64, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 640 };
+
+    /// <summary>
+    /// True when <paramref name="knownSig"/> (how a file was converted) matches these settings with only the audio option or audio
+    /// bitrate changed. Works for files converted by any version, because it simply tries every audio choice. Audio languages still
+    /// count (dropping tracks isn't an audio-format change).
+    /// </summary>
+    internal static bool SameButAudio(string knownSig, HandBrakeSettings hb)
+    {
+        foreach (var mode in AudioModes)
+            foreach (var rate in AudioRates.Append(hb.AudioBitrate).Distinct())
+            {
+                if (mode == hb.AudioMode && rate == hb.AudioBitrate) continue;
+                var c = hb.Clone(); c.AudioMode = mode; c.AudioBitrate = rate;
+                if (knownSig == SettingsSignature(c) || knownSig == VideoSignature(c)) return true;
+            }
+
+        return false;
     }
 
     private static string Hash(HandBrakeSettings hb)

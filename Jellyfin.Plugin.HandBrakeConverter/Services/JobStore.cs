@@ -24,12 +24,16 @@ public class Job
 
     /// <summary>
     /// "" = a manual job. "auto" = the place of one library's Auto-convert backlog in the queue order (not a conversion itself).
-    /// "subs" = a subtitle repair (Tools > Repair giant subtitles): only the subtitle tracks are rewritten, the video is never re-encoded.
+    /// "subs" = a subtitle repair (Tools > Repair subtitles): only the subtitle tracks are rewritten, the video is never re-encoded.
+    /// "audio" = an audio repair (Tools > Repair audio): only some audio tracks are re-encoded, the video is never re-encoded.
     /// </summary>
     public string Kind { get; set; } = string.Empty;
 
     /// <summary>For Kind "auto": the library this entry stands for.</summary>
     public string LibraryId { get; set; } = string.Empty;
+
+    /// <summary>For Kind "audio": "aac" = only AAC surround tracks are fixed; "all" = also DTS, TrueHD, FLAC and other formats few players take.</summary>
+    public string AudioScope { get; set; } = string.Empty;
 
     public bool IsAuto => Kind == "auto";
 
@@ -90,7 +94,7 @@ public class JobStore
         {
             foreach (var j in jobs)
             {
-                if (_jobs.Any(x => !x.IsAuto && x.Path == j.Path && x.Status is "Queued" or "Running")) { skipped++; continue; }
+                if (_jobs.Any(x => !x.IsAuto && x.Path == j.Path && x.Kind == j.Kind && x.Status is "Queued" or "Running")) { skipped++; continue; }
                 // New jobs go in front of the first Auto-convert entry, so queued jobs still run before Auto-convert unless it was moved up.
                 var firstAuto = _jobs.FindIndex(x => x.IsAuto);
                 if (firstAuto >= 0) _jobs.Insert(firstAuto, j); else _jobs.Add(j);

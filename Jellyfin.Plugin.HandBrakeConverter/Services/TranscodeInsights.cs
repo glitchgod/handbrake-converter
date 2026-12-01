@@ -75,17 +75,13 @@ public static class TranscodeInsights
     }
 
     /// <summary>
-    /// The audio option that plays on the most players while keeping the source's channel layout: AAC (the most widely supported codec)
-    /// at the same number of channels. Surround is never suggested away, because a downmix can't be undone and other players use it.
+    /// The audio option that plays on the most players while keeping surround: "plays everywhere" copies AAC stereo, AC3, E-AC3 and MP3
+    /// and turns the rest into AC3 5.1 (surround) or AAC (stereo). AAC 5.1/7.1 is never suggested: most Rokus can't play multichannel
+    /// AAC, so Jellyfin would have to convert it every time. Surround is never suggested away, because a downmix can't be undone.
     /// </summary>
-    private static string AudioMode(int srcChannels)
-    {
-        if (srcChannels is > 0 and <= 2) return "aac";
-        if (srcChannels > 6) return "aac_71";
-        return "aac_51"; // 5.1, or unknown (most re-encoded tracks are surround)
-    }
+    private static string AudioMode(int srcChannels) => srcChannels is > 0 and <= 2 ? "aac" : "compat";
 
-    private static readonly Dictionary<string, string> AudioLabels = new() { ["aac"] = "AAC stereo", ["aac_51"] = "AAC 5.1", ["ac3_51"] = "AC3 5.1", ["aac_71"] = "AAC 7.1" };
+    private static readonly Dictionary<string, string> AudioLabels = new() { ["aac"] = "AAC stereo", ["compat"] = "\"Plays everywhere, keeps surround\" (surround becomes AC3 5.1)" };
 
     private static string Most<T>(IEnumerable<T> items, Func<T, string> key) =>
         items.Select(key).Where(k => k.Length > 0).GroupBy(k => k).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? string.Empty;
@@ -155,7 +151,8 @@ public static class TranscodeInsights
         // cheap audio-only downmix, so surround stays for every player that can use it.
         static bool CodecReason(string x) => x.Equals("AudioCodecNotSupported", StringComparison.OrdinalIgnoreCase) || x.Equals("AudioProfileNotSupported", StringComparison.OrdinalIgnoreCase);
         var audioPlays = plays.Where(p => !p.AudioDirect && p.Reasons.Any(CodecReason)).ToList();
-        var audioLogs = sessions.Where(s => s.AudioTranscoded && !s.SrcAudio.StartsWith("aac", StringComparison.OrdinalIgnoreCase)).ToList();
+        // Stereo AAC plays everywhere; multichannel AAC doesn't (most Rokus), so a re-encoded 5.1 AAC track counts too.
+        var audioLogs = sessions.Where(s => s.AudioTranscoded && !(s.SrcAudio.StartsWith("aac", StringComparison.OrdinalIgnoreCase) && s.SrcAudioChannels is > 0 and <= 2)).ToList();
         var audioN = plays.Count > 0 ? audioPlays.Count : audioLogs.Count;
         if (Enough(audioN))
         {
@@ -167,7 +164,7 @@ public static class TranscodeInsights
             var players = audioPlays.Select(p => p.Client).Where(c => c.Length > 0).Distinct().Count();
             Suggest("hb.AudioMode", mode,
                 $"In {audioN} of {total} playbacks the player couldn't decode the audio (mostly {from}{(players > 1 ? $", on {players} different players" : OnClient(audioPlays))}), so Jellyfin re-encoded it every time. " +
-                $"{AudioLabels[mode]} keeps the same channels and plays on nearly every device. Players limited to stereo still get a quick audio-only downmix from Jellyfin.");
+                $"{AudioLabels[mode]} plays directly on nearly every device{(mode == "compat" ? " (AAC 5.1 doesn't on most Rokus)" : string.Empty)}. Players limited to stereo still get a quick audio-only downmix from Jellyfin.");
         }
         else if (plays.Count(p => p.HasReason("AudioChannelsNotSupported")) >= MinPlays)
             r.Notes.Add("Some players could only take stereo, so Jellyfin downmixed the audio while they watched. That is cheap for the server, and converting the library to stereo would take surround away from every other player, so nothing is suggested for it.");

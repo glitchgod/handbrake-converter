@@ -305,9 +305,34 @@ public class HandBrakeConverterController : ControllerBase
         var cfg = Plugin.Instance!.Configuration;
         _service.SyncAutoEntries(cfg);
         var snap = _service.Snapshot();
-        var pending = _backlog.FindPending(cfg, int.MaxValue).GroupBy(p => p.LibraryId).ToDictionary(g => g.Key, g => g.ToList());
+        var all = _backlog.FindPending(cfg, int.MaxValue);
+        var recent = all.Where(p => BacklogScanner.IsRecent(p, cfg)).ToList();
+        var recentPaths = new HashSet<string>(recent.Select(p => p.Path), StringComparer.Ordinal);
+        var pending = all.Where(p => !recentPaths.Contains(p.Path)).GroupBy(p => p.LibraryId).ToDictionary(g => g.Key, g => g.ToList());
         var runningAuto = new[] { snap }.Concat(_service.OtherSnapshots()).Where(x => x.CurrentFile.Length > 0 && x.CurrentJobId.Length == 0).ToList();
-        return Ok(_jobs.List().Where(j => j.Status is "Running" or "Queued").Select(j => j.IsAuto
+        var runningRecent = runningAuto.FirstOrDefault(x => recentPaths.Contains(x.CurrentFile));
+        var runningLib = runningAuto.Where(x => !recentPaths.Contains(x.CurrentFile)).ToList();
+        var top = new List<object>();
+        if (recent.Count > 0 || runningRecent != null)
+        {
+            // Not a stored queue entry: "New videos first" always sits at the top and can't be moved.
+            top.Add(new
+            {
+                Id = "recent",
+                Kind = "recent",
+                Title = "New videos",
+                LibraryId = "recent",
+                Status = "Queued",
+                Running = runningRecent != null,
+                File = runningRecent?.CurrentFile ?? string.Empty,
+                Total = recent.Count,
+                Next = recent.Take(25).Select(i => i.Path).ToList()
+            });
+        }
+
+        // A library whose waiting files are all in "New videos" has nothing left to show in its own row.
+        bool Empty(Job j) => j.IsAuto && !(pending.TryGetValue(j.LibraryId, out var pl) && pl.Count > 0) && !runningLib.Any(x => x.Origin == j.Title);
+        return Ok(top.Concat(_jobs.List().Where(j => j.Status is "Running" or "Queued" && !(recent.Count > 0 && Empty(j))).Select(j => j.IsAuto
             ? (object)new
             {
                 j.Id,
@@ -315,8 +340,8 @@ public class HandBrakeConverterController : ControllerBase
                 j.Title,
                 j.LibraryId,
                 Status = "Queued",
-                Running = runningAuto.Any(x => x.Origin == j.Title),
-                File = runningAuto.FirstOrDefault(x => x.Origin == j.Title)?.CurrentFile ?? string.Empty,
+                Running = runningLib.Any(x => x.Origin == j.Title),
+                File = runningLib.FirstOrDefault(x => x.Origin == j.Title)?.CurrentFile ?? string.Empty,
                 Total = pending.TryGetValue(j.LibraryId, out var l) ? l.Count : 0,
                 Next = (pending.TryGetValue(j.LibraryId, out var l2) ? l2 : new List<Pending>()).Take(25).Select(i => i.Path).ToList()
             }
@@ -341,7 +366,7 @@ public class HandBrakeConverterController : ControllerBase
                 NewItem = ConversionService.ChangesExtension(j.Profile, j.Path),
                 j.Added,
                 j.Finished
-            }));
+            })));
     }
 
     /// <summary>up | down | top | bottom, for a queued job.</summary>
@@ -443,6 +468,18 @@ public class HandBrakeConverterController : ControllerBase
     /// <summary>Queues a subtitles-only repair for every file the scan found (no re-encode).</summary>
     [HttpPost("GiantSubtitles/Fix")]
     public ActionResult GiantSubtitlesFix() => Ok(new { Added = _service.QueueGiantRepairs() });
+
+    /// <summary>Tools > Repair audio: progress and findings of the scan.</summary>
+    [HttpGet("AudioRepair")]
+    public ActionResult AudioRepair() => Ok(_service.AudioStatus());
+
+    /// <summary>Starts looking for audio few players can play directly. scope: aac (AAC surround only) | all (also DTS, TrueHD, FLAC...).</summary>
+    [HttpPost("AudioRepair/Scan")]
+    public ActionResult AudioRepairScan([FromQuery] string scope = "aac") => _service.StartAudioScan(scope) ? Ok(_service.AudioStatus()) : Conflict(new { Error = "A scan is already running." });
+
+    /// <summary>Queues an audio-only repair for every file the scan found (video is never re-encoded).</summary>
+    [HttpPost("AudioRepair/Fix")]
+    public ActionResult AudioRepairFix() => Ok(new { Added = _service.QueueAudioRepairs() });
 
     [HttpGet("Insights")]
     public ActionResult Insights([FromQuery] int days = 60)
