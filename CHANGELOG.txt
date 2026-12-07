@@ -1,2 +1,40 @@
-Subtitles keep their look (styled subtitles stay as made, plain ones follow your Jellyfin subtitle settings, every result is checked) and never come out giant; simpler subtitle settings; audio copied when already right; no cropping; 10-bit kept or 8-bit by choice; one suggestion per dropdown from your own playback; Tools tab with Check a title; fixed duplicate episodes with a wrong series name after replacing originals; a subtitle that only lives in a separate file can no longer be lost if that file can't be written; new Tools > Repair subtitles finds and repairs giant subtitles made by older versions (MOV_TEXT at a styled track's size, SRT with font size tags) without re-encoding, and SRT is now always written without font tags so it follows your Jellyfin subtitle size; Dolby Atmos and DTS:X tracks are always copied; Auto-convert skips videos already in the chosen format; new Tools > Update suggestions reads the newest transcode logs with a progress bar; settings that clash (for example keeping HDR with an H.264 encoder) are marked in bold red with a note above Save, without changing anything; new Quick apply at the top of the settings sets video, audio, subtitles and container for a chosen official Jellyfin app (from Jellyfin's codec support list), with HD and 4K models of Roku, Android TV / Fire TV, Apple TV and Xbox listed separately; the page is cut to five tabs (Status, Libraries, Convert titles, Settings, Tools) with folding sections; new "New videos go to the top of the queue" toggle converts videos added to Auto-convert libraries first; the Save button is now "Save all", since it saves every tab; subtitles with no language tag, a regional tag (en-US) or only a title naming the language are no longer dropped; new audio option "Plays everywhere, keeps surround" (surround becomes AC3 5.1, since most Rokus can't play AAC 5.1) is now suggested and used by the Roku presets; Repair subtitles also removes colour, transparency, position and styled-subtitle codes from SRT; new Tools > Repair audio turns AAC 5.1 (and optionally DTS, TrueHD, FLAC) into AC3 5.1 or AAC without re-encoding the video; repairs no longer need HandBrake or the chosen encoder; queuing an already converted title again with only the audio option changed converts just the audio; subtitle files next to a video are never deleted (older versions removed some together with the held original).
+Subtitles
+- Subtitles that sat in the top third of the screen are fixed: "show at the top" codes are kept only on a few sign lines; when most lines carry one, they are removed and the text goes back to the bottom.
+Tools
+- Repair subtitles and Repair audio are now one Repair tool: one button finds every known problem (giant, invisible or top-of-screen subtitles, AAC surround audio) and one button repairs them all.
+- New Log: the plugin writes hbconverter.log in Jellyfin's log folder (a new file each day, files older than 14 days are deleted). It records playbacks Jellyfin had to convert (file, app, Jellyfin's reason), what happened to each file (added, scanned, skipped, converted, failed, swapped in, held, restored, deleted) and why a file was queued, picked or skipped, with the settings used.
+- Tools > Log shows the newest lines, filtered by playbacks, file events or decisions, with a Download button.
+
+Subtitles
+- Subtitles keep their look: styled subtitles stay exactly as made, plain ones follow your Jellyfin subtitle settings, and every result is checked against the original.
+- Subtitles never come out giant any more; SRT is always written without font tags, so it follows your Jellyfin subtitle size.
+- Simpler subtitle settings.
+- Subtitles with no language tag, a regional tag (en-US) or only a title naming the language are no longer dropped.
+- A subtitle that only lives in a separate file can no longer be lost if that file can't be written.
+- Subtitle files next to a video are never deleted (older versions removed some together with the held original).
+Audio
+- New audio option "Plays everywhere, keeps surround": surround becomes AC3 5.1, since most Rokus can't play AAC 5.1. It is now the suggested choice and used by the Roku presets.
+- Audio that is already right is copied, not re-encoded.
+- Dolby Atmos and DTS:X tracks are always copied.
+- Queuing an already converted title again with only the audio option changed converts just the audio.
+Video
+- No cropping, ever.
+- 10-bit videos stay 10-bit, or become 8-bit if you choose.
+- Auto-convert skips videos already in the chosen format.
+Settings
+- New Quick apply at the top of the settings sets video, audio, subtitles and container for a chosen official Jellyfin app (from Jellyfin's codec support list); Roku, Android TV / Fire TV, Apple TV and Xbox have separate HD and 4K entries.
+- One suggestion per dropdown, based on your own playback.
+- Settings that clash (for example keeping HDR with an H.264 encoder) are marked in bold red with a note above Save all; nothing is changed for you.
+- New "New videos go to the top of the queue" toggle converts videos added to Auto-convert libraries first.
+- The page is cut to five tabs (Status, Libraries, Convert titles, Settings, Tools) with folding sections.
+- The Save button is now "Save all", since it saves every tab.
+Tools
+- New Tools tab with Check a title.
+- New Repair subtitles finds subtitles older versions made giant, invisible or garbled (MOV_TEXT at a styled track's size; SRT with font, colour, transparency, position or styled-subtitle codes) and fixes them without re-encoding.
+- New Repair audio turns AAC 5.1 (and optionally DTS, TrueHD and FLAC) into AC3 5.1 or AAC without re-encoding the video.
+- New Update suggestions reads the newest transcode logs, with a progress bar.
+- Repairs no longer need HandBrake or the chosen encoder.
+Fixes
+- Fixed duplicate episodes with a wrong series name after replacing originals.
+
 Removing an item from the Jellyfin library while it converts now stops the conversion and removes what it made, same as deleting the file.

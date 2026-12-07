@@ -29,6 +29,7 @@ public sealed class ConversionService : BackgroundService
     private readonly HistoryStore _history;
     private readonly HandBrakeCapabilities _caps;
     private readonly WatchDataMover _mover;
+    private readonly ActivityLog _activity;
     private readonly ILogger<ConversionService> _log;
 
     // One "lane" = one conversion running at a time. Lane 0 is always on; the others work when "Parallel conversions" is above 1.
@@ -66,6 +67,7 @@ public sealed class ConversionService : BackgroundService
         HistoryStore history,
         HandBrakeCapabilities caps,
         WatchDataMover mover,
+        ActivityLog activity,
         ILogger<ConversionService> log)
     {
         _library = library;
@@ -79,6 +81,7 @@ public sealed class ConversionService : BackgroundService
         _history = history;
         _caps = caps;
         _mover = mover;
+        _activity = activity;
         _log = log;
         _library.ItemRemoved += OnItemRemoved;
     }
@@ -217,11 +220,11 @@ public sealed class ConversionService : BackgroundService
                         var worst = info.Subs!.Select(s => s.TextScale).DefaultIfEmpty(0).Max();
                         if (worst > 0.1) why.Add($"MOV_TEXT lines {worst:P0} of the picture height");
                         var tagged = info.Subs!.Count(s => s.SizeTags);
-                        if (tagged > 0) why.Add($"{tagged} SRT track(s) with font, colour or position tags");
+                        if (tagged > 0) why.Add($"{tagged} SRT track(s) with font, colour or position tags (or \"show at the top\" on most lines)");
                     }
 
                     var tagged2 = TaggedSidecars(f);
-                    if (tagged2.Count > 0) why.Add($"{tagged2.Count} .srt file(s) with font, colour or position tags");
+                    if (tagged2.Count > 0) why.Add($"{tagged2.Count} .srt file(s) with font, colour or position tags (or \"show at the top\" on most lines)");
                     if (why.Count > 0) lock (_giantLock) _giant.Found.Add(new GiantFile(f, string.Join(", ", why)));
                 }
                 catch (Exception ex) { _log.LogDebug(ex, "Could not check the subtitles of {File}", f); }
@@ -475,6 +478,7 @@ public sealed class ConversionService : BackgroundService
         if (space != null) { _board.Rest("Waiting", space); return false; }
 
         var label = AudioFixLabel(fixes);
+        _activity.Write(ActivityLog.KindDecision, $"Audio only | {target} | {(w.Job?.Kind == "audio" ? "audio repair" : newSignature != null ? "only the audio setting changed since it was converted" : "audio change")}: {label}; video and subtitles are not touched");
         var plan = new Plan(w, hb, target, target, target + ".hbtmp", size, keepDays, info);
         TryDelete(plan.Temp);
         _state.TrackTemp(plan.Temp);
@@ -518,6 +522,7 @@ public sealed class ConversionService : BackgroundService
             }
 
             var newSize = new FileInfo(target).Length;
+            _activity.Write(ActivityLog.KindFile, $"Swapped in | {target} | new file with changed audio{(held != null ? $"; old file held {keepDays} days" : string.Empty)}");
             if (newSignature != null) _state.MarkProcessed(w.ItemId, target, target, 0, newSignature);
             if (w.Job != null) _jobs.SetStatus(w.Job.Id, "Done");
             Record(w, "Converted", "Audio only, video and subtitles untouched: " + label + (held != null ? $"; previous file held {keepDays} days" : string.Empty), size, newSize, plan.Clock.Elapsed.TotalSeconds, Path.GetFileName(target));
@@ -545,6 +550,7 @@ public sealed class ConversionService : BackgroundService
                 FileMeta.CopyAccess(file, tmp);
                 File.Move(tmp, file, true);
                 cleaned++;
+                _activity.Write(ActivityLog.KindDecision, $"Repair subtitles | {file} | removed font, colour or position codes (\"show at the top\" is kept only on a few sign lines)");
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "Could not clean {File}", file); }
         }
@@ -606,6 +612,7 @@ public sealed class ConversionService : BackgroundService
         try { await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { return; }
 
+        _activity.Write(ActivityLog.KindFile, "Started | plugin running");
         try { CleanupStaleTemps(); } catch (Exception ex) { _log.LogWarning(ex, "Startup clean-up failed"); }
 
         // Originals held by an older version were renamed so Jellyfin can't list them; a scan removes the duplicates it already made.
@@ -694,6 +701,11 @@ public sealed class ConversionService : BackgroundService
                 else if ((inWindow || e.IgnoreSchedule) && !_claims.ContainsKey(e.Path)) { manual = e; break; }
             }
 
+            if (auto != null)
+                _activity.WriteOnce(ActivityLog.KindDecision, "pick|" + auto.Path,
+                    BacklogScanner.IsRecent(auto, cfg) && cfg.NewFirst
+                        ? $"Picked | {auto.Path} | New videos first: Jellyfin added it {auto.Added.ToLocalTime():yyyy-MM-dd HH:mm}, after the toggle was switched on, so it goes before the rest of the queue"
+                        : $"Picked | {auto.Path} | next waiting file of Auto-convert library {auto.Library}, in queue order");
             claimed = manual?.Path ?? auto?.Path;
             if (claimed != null) _claims[claimed] = 0;
         }
@@ -786,6 +798,7 @@ public sealed class ConversionService : BackgroundService
 
         var (hb, ext) = ResolveContainer(profile, src);
         var signature = VideoSignature(hb);
+        _activity.Write(ActivityLog.KindDecision, $"Starting | {src} | {(w.Job != null ? "queued by you" : "Auto-convert " + w.Origin)}{(w.Job is { Force: true } ? ", convert again" : string.Empty)} | " + ActivityLog.Describe(hb, ext, profile.DeleteOriginal));
 
         // Already converted with these very video/audio settings (e.g. 3 of 9 episodes done by hand earlier)? Then the video is not
         // touched again. If only the subtitles are not what the settings ask for, they alone are fixed (fast, no re-encode);
@@ -1874,6 +1887,7 @@ public sealed class ConversionService : BackgroundService
         }
 
         p.Held = held;
+        _activity.Write(ActivityLog.KindFile, $"Swapped in | {p.Final} | {(p.Profile.DeleteOriginal ? "replaced " + Path.GetFileName(p.Source) : "added next to " + Path.GetFileName(p.Source))}{(held != null ? $"; original held until {held.Expires:yyyy-MM-dd}" : string.Empty)}");
 
         _log.LogInformation("Done {Final} ({Old} -> {New} MB){Held}", p.Final, p.SourceSize / 1048576, outSize / 1048576,
             held != null ? $"; original held until {held.Expires:yyyy-MM-dd}" : string.Empty);
@@ -1974,6 +1988,7 @@ public sealed class ConversionService : BackgroundService
             JobId = w.Job?.Id ?? string.Empty
         };
         _history.Add(entry);
+        _activity.Write(ActivityLog.KindFile, $"{result} | {w.Path} | {detail}{(oldBytes > 0 && newBytes > 0 ? $" ({oldBytes / 1048576} MB -> {newBytes / 1048576} MB)" : string.Empty)}");
         return entry.Id;
     }
 

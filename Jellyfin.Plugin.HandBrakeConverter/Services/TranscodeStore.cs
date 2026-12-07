@@ -20,12 +20,14 @@ public class TranscodeStore
     private readonly string _logDir;
     private readonly string _file;
     private readonly ILogger<TranscodeStore> _log;
+    private readonly ActivityLog _activity;
     private readonly object _lock = new();
     private Data _data = new();
 
-    public TranscodeStore(IApplicationPaths paths, StateStore state, ILogger<TranscodeStore> log)
+    public TranscodeStore(IApplicationPaths paths, StateStore state, ActivityLog activity, ILogger<TranscodeStore> log)
     {
         _log = log;
+        _activity = activity;
         _logDir = paths.LogDirectoryPath;
         _file = Path.Combine(state.DataDir, "transcodes.json");
         try
@@ -76,7 +78,11 @@ public class TranscodeStore
                     }
 
                     var session = TranscodeLog.Parse(head, name, info.LastWriteTime);
-                    if (session != null) { _data.Sessions.Add(session); added++; changed = true; }
+                    if (session != null)
+                    {
+                        _data.Sessions.Add(session); added++; changed = true;
+                        if (session.Time > DateTime.Now.AddDays(-1)) _activity.Write(ActivityLog.KindTranscode, Describe(session));
+                    }
                     else if (DateTime.Now - info.LastWriteTime > TimeSpan.FromMinutes(1)) { _data.Ignored.Add(name); changed = true; } // not still starting up
                 }
                 catch (Exception ex)
@@ -228,6 +234,7 @@ public class TranscodeStore
         {
             if (replaceId != null) _data.Plays.RemoveAll(p => p.Id == replaceId);
             _data.Plays.Add(record);
+            if (record.Method == "Transcode" || record.Reasons.Count > 0 || !record.VideoDirect || !record.AudioDirect) _activity.Write(ActivityLog.KindTranscode, Describe(record, replaceId != null));
             var cutoff = DateTime.Now.AddDays(-KeepDays);
             if (_data.Plays.Count > KeepSessions || _data.Plays[0].Time < cutoff)
                 _data.Plays = _data.Plays.Where(p => p.Time >= cutoff).OrderByDescending(p => p.Time).Take(KeepSessions).OrderBy(p => p.Time).ToList();
@@ -239,6 +246,33 @@ public class TranscodeStore
     {
         var cutoff = DateTime.Now.AddDays(-days);
         lock (_lock) return _data.Plays.Where(p => p.Time >= cutoff).ToList();
+    }
+
+    private static string Channels(int n) => n > 0 ? $" {n}ch" : string.Empty;
+
+    /// <summary>A playback as Jellyfin described it while it played: the app, how it played and Jellyfin's reasons.</summary>
+    private static string Describe(PlaybackRecord r, bool update)
+    {
+        var parts = new List<string>();
+        if (!r.VideoDirect) parts.Add($"video {r.SrcVideo} -> {r.DstVideo}");
+        if (!r.AudioDirect) parts.Add($"audio {r.SrcAudio}{Channels(r.SrcAudioChannels)} -> {r.DstAudio}{Channels(r.DstAudioChannels)}");
+        if (r.SrcSubtitle.Length > 0) parts.Add($"subtitles {r.SrcSubtitle}{(r.SubtitleExternal ? " (separate file)" : string.Empty)}");
+        var reason = r.Reasons.Count == 0 ? "no reason given" : string.Join(", ", r.Reasons.Select(TranscodeInsights.Friendly));
+        return $"Playback | {r.Path} | app {(r.Client.Length > 0 ? r.Client : "unknown")} | {r.Method} | reason: {reason}"
+            + (parts.Count > 0 ? " | " + string.Join("; ", parts) : string.Empty) + (update ? " (details settled)" : string.Empty);
+    }
+
+    /// <summary>What Jellyfin's ffmpeg log says it did (read after the fact, so there is no app or reason here).</summary>
+    private static string Describe(TranscodeSession s)
+    {
+        var parts = new List<string>
+        {
+            s.VideoTranscoded ? $"video {s.SrcVideo} -> {s.DstVideo}{(s.Hardware ? " (hardware)" : string.Empty)}" : "video copied",
+            s.AudioTranscoded ? $"audio {s.SrcAudio}{Channels(s.SrcAudioChannels)} -> {s.DstAudio}{Channels(s.DstAudioChannels)}" : "audio copied"
+        };
+        if (s.BurnedSubtitles) parts.Add("subtitles burned in");
+        if (s.Tonemapped) parts.Add("HDR tone-mapped");
+        return $"Transcode | {s.Path} | ffmpeg log {s.Id} | " + string.Join("; ", parts);
     }
 
     private static bool IsPlaybackLog(string name) => name.StartsWith("FFmpeg.Transcode-", StringComparison.Ordinal) || name.StartsWith("FFmpeg.Remux-", StringComparison.Ordinal);

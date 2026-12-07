@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 NAME="HandBrake Converter"
-CHANGELOG="$(head -n1 CHANGELOG.txt | tr -d '"\r')"
+# Release notes = the first block of CHANGELOG.txt (everything up to the first empty line), as a JSON string with line breaks.
+awk 'NF==0{exit} {sub(/\r$/,""); print}' CHANGELOG.txt > release-notes.txt
+CHANGELOG="$(python3 -c 'import json,sys; print(json.dumps(open(sys.argv[1]).read().rstrip("\n"))[1:-1])' release-notes.txt)"
 ZIP="HandBrakeConverter_${VERSION}.zip"
 rm -rf out dist
 dotnet publish Jellyfin.Plugin.HandBrakeConverter -c Release -o out -p:AssemblyVersion="$VERSION" -p:FileVersion="$VERSION"

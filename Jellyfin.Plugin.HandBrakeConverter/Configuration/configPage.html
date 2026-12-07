@@ -358,7 +358,7 @@
 
             <!-- ============ TOOLS ============ -->
             <div class="hbTab" data-tab="tools" style="display:none">
-                <div class="fieldDescription">Checks and previews that never change your files: whether HandBrake is installed, which encoders work on this server, what Auto-convert would do next, and a check of any single title.</div>
+                <div class="fieldDescription">Checks and previews that never change your files: whether HandBrake is installed, which encoders work on this server, what Auto-convert would do next, a check of any single title, and the log of what the plugin did.</div>
 
                 <details class="hbFold"><summary>HandBrake</summary>
                     <div class="fieldDescription">HandBrake is the program that does the actual converting. This checks that it is installed on the server.</div>
@@ -400,28 +400,12 @@
                     <div id="hbSugResult"></div>
                 </details>
 
-                <details class="hbFold"><summary>Repair subtitles (giant, invisible or garbled)</summary>
-                    <div class="fieldDescription">Finds subtitles that some players draw giant, invisible, off-screen or with stray codes, mostly left by earlier versions of this plugin: MP4 text that kept a styled track's font size, and SRT (inside the file or next to it) carrying font, colour, transparency or position tags. Phones usually ignore those tags; Roku and TVs often don't. Repairing keeps every line, its timing, italics and "show at the top", and drops the stored look, so the text is drawn with your Jellyfin subtitle settings (in MP4 files the subtitles become .srt files next to the video). Video and audio are not touched and nothing is re-encoded.</div>
-                    <button is="emby-button" type="button" class="raised" id="hbGiantScan"><span>Find files with problem subtitles</span></button>
-                    <button is="emby-button" type="button" class="raised" id="hbGiantFix" style="display:none"><span>Repair them</span></button>
-                    <div id="hbGiantMsg" class="fieldDescription" style="margin-top:.5em"></div>
-                    <div id="hbGiantList" style="max-height:14em;overflow:auto"></div>
-                </details>
-
-                <details class="hbFold"><summary>Repair audio (surround that many players can't play)</summary>
-                    <div class="fieldDescription">Finds audio tracks that make Jellyfin convert the sound while you watch, such as AAC 5.1 (most Rokus only play AAC in stereo), which can also stop subtitles from showing. Repairing turns just those tracks into AC3 5.1 (surround) or AAC (stereo), which nearly every TV, stick and phone plays; the video, subtitles and chapters are copied untouched, so each file takes minutes, not hours. The previous file is held like any replaced original.</div>
-                    <div class="selectContainer">
-                        <label class="selectLabel" for="hbAudioScope">What to fix</label>
-                        <select is="emby-select" id="hbAudioScope" class="emby-select-withcolor emby-select">
-                            <option value="aac">AAC surround only (suggested)</option>
-                            <option value="all">AAC surround, plus DTS, TrueHD, FLAC and other formats few players take</option>
-                        </select>
-                        <div class="fieldDescription">The second choice also turns lossless TrueHD/DTS-HD and Atmos in TrueHD into AC3 5.1, which is smaller but can't be undone once the held original expires.</div>
-                    </div>
-                    <button is="emby-button" type="button" class="raised" id="hbAudioScan"><span>Find files with problem audio</span></button>
-                    <button is="emby-button" type="button" class="raised" id="hbAudioFix" style="display:none"><span>Repair them</span></button>
-                    <div id="hbAudioMsg" class="fieldDescription" style="margin-top:.5em"></div>
-                    <div id="hbAudioList" style="max-height:14em;overflow:auto"></div>
+                <details class="hbFold"><summary>Repair <span class="hbSumNote">fixes known mistakes in converted files</span></summary>
+                    <div class="fieldDescription">One button for every known problem. It checks your Auto-convert libraries for subtitles that some players draw giant, invisible, off-screen or at the top of the screen (left by earlier versions: font, colour, position or styled-subtitle codes), and for AAC surround audio that makes Jellyfin convert the sound while you watch (most Rokus only play AAC in stereo, which can also stop subtitles from showing). Subtitle repairs keep every line and its timing and need no re-encoding; audio repairs turn just those tracks into AC3 5.1 and copy the video untouched, and the previous file is held like any replaced original. Nothing changes until you press Repair all.</div>
+                    <button is="emby-button" type="button" class="raised" id="hbRepScan"><span>Find problems</span></button>
+                    <button is="emby-button" type="button" class="raised" id="hbRepFix" style="display:none"><span>Repair all</span></button>
+                    <div id="hbRepMsg" class="fieldDescription" style="margin-top:.5em"></div>
+                    <div id="hbRepList" style="max-height:14em;overflow:auto"></div>
                 </details>
 
                 <details class="hbFold"><summary>Preview Auto-convert</summary>
@@ -430,6 +414,21 @@
                     <button is="emby-button" type="button" class="raised" id="hbPendingBtn"><span>List the next 100 files</span></button>
                     <div id="hbDry" style="display:none;margin-top:1em"></div>
                     <pre id="hbPending" style="white-space:pre-wrap;max-height:14em;overflow:auto;display:none;"></pre>
+                </details>
+
+                <details class="hbFold" data-sub="log"><summary>Log <span class="hbSumNote">playbacks, file events, decisions</span></summary>
+                    <div class="fieldDescription">The plugin writes what it does to hbconverter.log in Jellyfin's own log folder: which playbacks Jellyfin had to convert and why, what happened to each file, and why a file was queued, picked or skipped. A new file starts every day and files older than 14 days are deleted. File paths are in it and it stays on the server unless you download it.</div>
+                    <div class="hbRow">
+                        <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" class="hbLogKind" value="transcode" checked /><span>Playbacks converted</span></label></div>
+                        <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" class="hbLogKind" value="file" checked /><span>File events</span></label></div>
+                        <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" class="hbLogKind" value="decision" checked /><span>Decisions</span></label></div>
+                    </div>
+                    <div style="margin:.6em 0;">
+                        <button is="emby-button" type="button" class="raised" id="hbLogRefresh"><span>Refresh</span></button>
+                        <button is="emby-button" type="button" class="raised" id="hbLogDownload"><span>Download</span></button>
+                        <span id="hbLogMsg" class="fieldDescription"></span>
+                    </div>
+                    <pre id="hbLogView" style="white-space:pre-wrap;word-break:break-all;max-height:22em;overflow:auto;margin:0;font-size:.85em;"></pre>
                 </details>
 
                 <details class="hbFold"><summary>Auto-convert housekeeping</summary>
@@ -820,12 +819,13 @@
 
         // ---------------------------------------------------------------- tabs
         // Five tabs; the old section names still work and open the tab and the fold that holds them.
-        var SUB_TAB = { overview: 'status', queue: 'status', history: 'status', defaults: 'settings', originals: 'settings', schedule: 'settings' };
+        var SUB_TAB = { overview: 'status', queue: 'status', history: 'status', defaults: 'settings', originals: 'settings', schedule: 'settings', log: 'tools' };
         function subOpen(sub) { var d = $('details[data-sub="' + sub + '"]'); return !!(d && d.open); }
         function refreshSub(sub) {
             if (sub === 'queue') refreshQueue();
             if (sub === 'history') refreshHistory();
             if (sub === 'originals') refreshTrash();
+            if (sub === 'log') refreshLog();
         }
         function showTab(name) {
             var sub = SUB_TAB[name] ? name : null;
@@ -835,7 +835,7 @@
             $$('.hbTab').forEach(function (t) { t.style.display = t.getAttribute('data-tab') === name ? 'block' : 'none'; });
             $('#hbSaveBar').style.display = name === 'convert' ? 'none' : 'block';
             if (sub && sub !== 'overview') { var d = $('details[data-sub="' + sub + '"]'); if (d) d.open = true; }
-            ['queue', 'history', 'originals'].forEach(function (x) { if (subOpen(x) && $('details[data-sub="' + x + '"]').closest('.hbTab').getAttribute('data-tab') === name) refreshSub(x); });
+            ['queue', 'history', 'originals', 'log'].forEach(function (x) { if (subOpen(x) && $('details[data-sub="' + x + '"]').closest('.hbTab').getAttribute('data-tab') === name) refreshSub(x); });
         }
         page.addEventListener('toggle', function (e) {
             var d = e.target;
@@ -976,47 +976,62 @@
                 function (x) { errText(x, 'Could not start the check.').then(function (t) { $('#hbSugMsg').textContent = t; }); });
         });
 
-        // ---------------------------------------------------------------- Tools > Repair giant subtitles
-        var giantTimer = null;
-        function renderGiant(g) {
-            var n = (g.Found || []).length;
-            $('#hbGiantMsg').textContent = g.Running ? (g.Message + ' ' + g.Checked + ' of ' + g.Total + ' checked, ' + n + ' found so far.') : g.Message;
-            $('#hbGiantList').innerHTML = (g.Found || []).map(function (f) { return '<div class="hbFmt">' + esc(baseName(f.Path)) + ' · ' + esc(f.Why) + '</div>'; }).join('');
-            $('#hbGiantFix').style.display = !g.Running && n > 0 ? 'inline-block' : 'none';
-            $('#hbGiantScan').disabled = !!g.Running;
-            if (g.Running && !giantTimer) giantTimer = setTimeout(function () { giantTimer = null; api('GET', 'GiantSubtitles').then(renderGiant); }, 2000);
+        // ---------------------------------------------------------------- Tools > Repair (subtitles, then audio, one button)
+        var REP = [
+            { key: 'subs', label: 'Subtitles', what: 'subtitles', get: 'GiantSubtitles', start: 'GiantSubtitles/Scan', fix: 'GiantSubtitles/Fix' },
+            { key: 'audio', label: 'Audio', what: 'audio', get: 'AudioRepair', start: 'AudioRepair/Scan?scope=aac', fix: 'AudioRepair/Fix' }
+        ];
+        var repData = {}, repBusy = false;
+        function repFound() {
+            var out = [];
+            REP.forEach(function (r) { var g = repData[r.key]; if (g) (g.Found || []).forEach(function (f) { out.push(r.label + ' · ' + baseName(f.Path) + ' · ' + f.Why); }); });
+            return out;
         }
-        $('#hbGiantScan').addEventListener('click', function () {
-            $('#hbGiantMsg').textContent = 'Starting…';
-            api('POST', 'GiantSubtitles/Scan').then(renderGiant, function (x) { errText(x, 'Could not start the scan.').then(function (t) { $('#hbGiantMsg').textContent = t; }); });
-        });
-        $('#hbGiantFix').addEventListener('click', function () {
-            api('POST', 'GiantSubtitles/Fix').then(function (r) {
-                $('#hbGiantMsg').textContent = r.Added + ' repair(s) added to the Queue. Each takes about a minute; they run straight away, without waiting for the schedule.';
-                $('#hbGiantFix').style.display = 'none';
-            }, function (x) { errText(x, 'Could not queue the repairs.').then(function (t) { $('#hbGiantMsg').textContent = t; }); });
-        });
-
-        // ---------------------------------------------------------------- Tools > Repair audio
-        var audioTimer = null;
-        function renderAudio(g) {
-            var n = (g.Found || []).length;
-            $('#hbAudioMsg').textContent = g.Running ? (g.Message + ' ' + g.Checked + ' of ' + g.Total + ' checked, ' + n + ' found so far.') : g.Message;
-            $('#hbAudioList').innerHTML = (g.Found || []).map(function (f) { return '<div class="hbFmt">' + esc(baseName(f.Path)) + ' · ' + esc(f.Why) + '</div>'; }).join('');
-            $('#hbAudioFix').style.display = !g.Running && n > 0 ? 'inline-block' : 'none';
-            $('#hbAudioScan').disabled = !!g.Running;
-            if (g.Running && !audioTimer) audioTimer = setTimeout(function () { audioTimer = null; api('GET', 'AudioRepair').then(renderAudio); }, 2000);
+        function repRender(msg) {
+            var found = repFound();
+            $('#hbRepList').innerHTML = found.map(function (t) { return '<div class="hbFmt">' + esc(t) + '</div>'; }).join('');
+            $('#hbRepMsg').textContent = msg || (found.length ? found.length + ' problem(s) found. Press Repair all to fix them.' : 'No problems found.');
+            $('#hbRepFix').style.display = !repBusy && found.length > 0 ? 'inline-block' : 'none';
+            $('#hbRepScan').disabled = repBusy;
         }
-        $('#hbAudioScan').addEventListener('click', function () {
-            $('#hbAudioMsg').textContent = 'Starting…';
-            api('POST', 'AudioRepair/Scan?scope=' + $('#hbAudioScope').value).then(renderAudio, function (x) { errText(x, 'Could not start the scan.').then(function (t) { $('#hbAudioMsg').textContent = t; }); });
+        // Follows scan i until it ends, then starts the next one (the scans never run at the same time).
+        function repPoll(i) {
+            if (i >= REP.length) { repBusy = false; repRender(); return; }
+            var r = REP[i];
+            api('GET', r.get).then(function (g) {
+                repData[r.key] = g;
+                if (g.Running) {
+                    repRender('Checking ' + r.what + ': ' + g.Checked + ' of ' + g.Total + ' checked, ' + repFound().length + ' problem(s) found so far.');
+                    setTimeout(function () { repPoll(i); }, 2000);
+                } else repStart(i + 1);
+            }, function (x) { repBusy = false; errText(x, 'Could not read the scan.').then(function (t) { repRender(t); }); });
+        }
+        function repStart(i) {
+            if (i >= REP.length) { repPoll(i); return; }
+            var r = REP[i];
+            repRender('Starting the ' + r.what + ' check…');
+            api('POST', r.start).then(function () { repPoll(i); }, function () { repPoll(i); }); // already running: just follow it
+        }
+        $('#hbRepScan').addEventListener('click', function () { repBusy = true; repData = {}; repStart(0); });
+        $('#hbRepFix').addEventListener('click', function () {
+            var todo = REP.filter(function (r) { return repData[r.key] && (repData[r.key].Found || []).length > 0; }), added = 0;
+            repBusy = true; repRender('Adding the repairs to the Queue…');
+            (function next(k) {
+                if (k >= todo.length) {
+                    repBusy = false; repData = {}; repRender(added + ' repair(s) added to the Queue. Subtitle repairs take about a minute, audio repairs a few minutes; they run straight away, without waiting for the schedule.');
+                    $('#hbRepFix').style.display = 'none'; return;
+                }
+                api('POST', todo[k].fix).then(function (r) { added += r.Added || 0; next(k + 1); },
+                    function (x) { repBusy = false; errText(x, 'Could not queue the repairs.').then(function (t) { repRender(t); }); });
+            })(0);
         });
-        $('#hbAudioFix').addEventListener('click', function () {
-            api('POST', 'AudioRepair/Fix').then(function (r) {
-                $('#hbAudioMsg').textContent = r.Added + ' repair(s) added to the Queue. Each takes a few minutes; they run straight away, without waiting for the schedule.';
-                $('#hbAudioFix').style.display = 'none';
-            }, function (x) { errText(x, 'Could not queue the repairs.').then(function (t) { $('#hbAudioMsg').textContent = t; }); });
-        });
+        function repResume() { // after a page reload: show finished results, or follow a scan that is still running
+            Promise.all(REP.map(function (r) { return api('GET', r.get); })).then(function (gs) {
+                var running = -1;
+                REP.forEach(function (r, i) { repData[r.key] = gs[i]; if (gs[i].Running && running < 0) running = i; });
+                if (running >= 0) { repBusy = true; repPoll(running); } else if (repFound().length) repRender();
+            }, function () { });
+        }
 
         // ---------------------------------------------------------------- Tools > Subtitle check
         var subNav = { lib: '', stack: [] };
@@ -1304,6 +1319,31 @@
         });
         $('#hbHistClear').addEventListener('click', function () { if (confirm('Clear the whole history?')) api('POST', 'History/Clear').then(refreshHistory); });
 
+        // ---------------------------------------------------------------- Tools > Log
+        function refreshLog() {
+            var kinds = $$('.hbLogKind').filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+            var view = $('#hbLogView'), msg = $('#hbLogMsg');
+            if (kinds.length === 0) { view.textContent = ''; msg.textContent = 'Tick at least one kind of line.'; return; }
+            msg.textContent = 'Loading…';
+            return api('GET', 'Log?max=300&kinds=' + encodeURIComponent(kinds.join(','))).then(function (r) {
+                var lines = r.Lines || [];
+                view.textContent = lines.join('\n');
+                msg.textContent = lines.length === 0 ? 'Nothing logged yet for these kinds.' : 'Newest ' + lines.length + ' line(s), newest first.';
+            }, function (x) { errText(x, 'Could not read the log.').then(function (t) { msg.textContent = t; }); });
+        }
+        $('#hbLogRefresh').addEventListener('click', refreshLog);
+        $$('.hbLogKind').forEach(function (c) { c.addEventListener('change', refreshLog); });
+        $('#hbLogDownload').addEventListener('click', function () {
+            var msg = $('#hbLogMsg');
+            ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('HandBrakeConverter/Log/Download'), dataType: 'text' }).then(function (text) {
+                var a = document.createElement('a');
+                a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+                a.download = 'hbconverter.log';
+                document.body.appendChild(a); a.click(); document.body.removeChild(a);
+                setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+            }, function (x) { errText(x, 'Could not download the log.').then(function (t) { msg.textContent = t; }); });
+        });
+
         // ---------------------------------------------------------------- suggestions from Jellyfin's transcode logs
         var playbackSug = {}, playbackWhy = {}; // data-k -> the value your playback points to, and the evidence (empty until there is some)
         function loadInsights() {
@@ -1478,7 +1518,7 @@
                 refreshLibSummaries();
                 fillConvLibs();
                 fillSubLibs();
-                api('GET', 'GiantSubtitles').then(function (g) { if (g.Running || (g.Found || []).length) renderGiant(g); }, function () { });
+                if (!repBusy) repResume();
                 renderWindows(cfg.Windows || []);
                 renderBlackouts(cfg.Blackouts || []);
                 validateSoon();

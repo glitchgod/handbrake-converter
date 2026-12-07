@@ -94,7 +94,7 @@ Choose which libraries to convert, pick a format, set when it may run, and the p
 
 - Options: same as source (keeps Dolby Atmos, TrueHD and DTS-HD untouched), **plays everywhere, keeps surround** (keeps AAC stereo, AC3, E-AC3 and MP3; turns DTS, TrueHD, FLAC and AAC 5.1 into AC3 5.1, since most Rokus can't play AAC 5.1), AAC or AC3 stereo, AAC or AC3 5.1, or AAC 7.1.
 - Tracks already in the right format are copied, nothing is upmixed, and Atmos / DTS:X tracks are always copied when the container can hold them.
-- **Tools → Repair audio** finds tracks that make Jellyfin convert the sound while you watch (AAC 5.1 on most Rokus; optionally DTS, TrueHD and FLAC) and turns just those into AC3 5.1 or AAC. Video, subtitles and chapters are copied untouched, so each file takes minutes.
+- **Tools → Repair** (one button, also fixes subtitles) finds tracks that make Jellyfin convert the sound while you watch (AAC 5.1 on most Rokus) and turns just those into AC3 5.1. Video, subtitles and chapters are copied untouched, so each file takes minutes.
 - **Languages**: optionally keep only the languages you list (`eng, jpn`), dropping extras and commentary. Untagged tracks are kept, and if nothing matches nothing is removed.
 
 </details>
@@ -109,7 +109,7 @@ Choose which libraries to convert, pick a format, set when it may run, and the p
 - **MP4** can't hold styled subtitles or SRT, so they are written as files next to the video (`.ass`, `.srt`); picture subtitles stay as they are (inside MKV, or a `.sup` next to an MP4).
 - **Checked every time**: each kept track is compared with the original (canvas, every style's font, size, colours and position, every line and its timing, or the exact pictures) and the original is kept if anything changed. SRT is written without font tags, so it's drawn at your Jellyfin subtitle size.
 - **Subtitle-only changes** re-write just the subtitle tracks with a fast stream copy; video and audio aren't re-encoded.
-- **Tools → Repair subtitles** finds subtitles that some players draw giant, invisible, off-screen or with stray codes (font, colour, transparency or position tags, mostly left by older versions) and fixes them without re-encoding. **Tools → Check a title** shows any title's tracks, styles and fonts, and what your settings would do to them.
+- **Tools → Repair** (one button, also fixes audio) finds subtitles that some players draw giant, invisible, off-screen or with stray codes (font, colour, transparency or position tags, or "show at the top" on most lines, mostly left by older versions) and fixes them without re-encoding. **Tools → Check a title** shows any title's tracks, styles and fonts, and what your settings would do to them.
 
 </details>
 
@@ -180,7 +180,16 @@ Five tabs. Longer tabs are split into sections that fold open and closed.
 | **Libraries** | One card per library: turn auto-convert on and optionally give it its own settings. Excluded items are listed below. |
 | **Convert titles** | Browse or search, tick titles, choose settings, add them to the queue. |
 | **Settings** | **Conversion settings** (Quick apply, video, audio, subtitles, file), **Original files** (checks, hold time, restore), **Schedule & performance** (queue order, time windows, pausing, priority, conversions at once). |
-| **Tools** | HandBrake check, Encoder test, Check a title, Update suggestions, Repair subtitles, Repair audio, Preview Auto-convert, Auto-convert housekeeping. |
+| **Tools** | HandBrake check, Encoder test, Check a title, Update suggestions, Repair, Preview Auto-convert, Log, Auto-convert housekeeping. |
+
+</details>
+
+<details>
+<summary><b>Log</b></summary>
+
+- The plugin writes `hbconverter.log` in Jellyfin's own log folder: a new file each day, files older than 14 days are deleted.
+- It records **playbacks Jellyfin had to convert** (file, app, Jellyfin's reason), **file events** (added, scanned, skipped with the reason, converted, failed, swapped in, held, restored, deleted) and **decisions** (why a file was queued, picked or skipped, and the settings used).
+- **Tools → Log** shows the newest lines, filtered by kind, and has a Download button. File paths are in the log and it stays on the server.
 
 </details>
 

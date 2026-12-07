@@ -52,13 +52,15 @@ public class JobStore
 
     private readonly string _file;
     private readonly ILogger<JobStore> _log;
+    private readonly ActivityLog _activity;
     private readonly object _lock = new();
     private readonly HashSet<string> _cancel = new();
     private List<Job> _jobs = new();
 
-    public JobStore(StateStore state, ILogger<JobStore> log)
+    public JobStore(StateStore state, ActivityLog activity, ILogger<JobStore> log)
     {
         _log = log;
+        _activity = activity;
         _file = System.IO.Path.Combine(state.DataDir, "jobs.json");
         try
         {
@@ -86,6 +88,8 @@ public class JobStore
         File.Move(tmp, _file, true);
     }
 
+    private static string KindName(Job j) => j.Kind switch { "subs" => "subtitle repair", "audio" => "audio repair", _ => "queued by you" };
+
     /// <returns>(added, skipped as already queued/running)</returns>
     public (int Added, int Skipped) Add(IEnumerable<Job> jobs)
     {
@@ -94,11 +98,13 @@ public class JobStore
         {
             foreach (var j in jobs)
             {
-                if (_jobs.Any(x => !x.IsAuto && x.Path == j.Path && x.Kind == j.Kind && x.Status is "Queued" or "Running")) { skipped++; continue; }
+                if (_jobs.Any(x => !x.IsAuto && x.Path == j.Path && x.Kind == j.Kind && x.Status is "Queued" or "Running")) { skipped++; _activity.Write(ActivityLog.KindDecision, $"Not queued | {j.Path} | already in the queue ({KindName(j)})"); continue; }
                 // New jobs go in front of the first Auto-convert entry, so queued jobs still run before Auto-convert unless it was moved up.
                 var firstAuto = _jobs.FindIndex(x => x.IsAuto);
                 if (firstAuto >= 0) _jobs.Insert(firstAuto, j); else _jobs.Add(j);
                 added++;
+                _activity.Write(ActivityLog.KindDecision, $"Queued | {j.Path} | {KindName(j)}{(j.Force ? ", convert again" : string.Empty)}{(j.IgnoreSchedule ? ", outside the schedule" : string.Empty)} | "
+                    + ActivityLog.Describe(j.Profile.HandBrake, j.Profile.HandBrake.Container, j.Profile.DeleteOriginal));
             }
 
             if (added > 0) Save();

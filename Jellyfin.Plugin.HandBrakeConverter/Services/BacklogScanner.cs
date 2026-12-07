@@ -27,6 +27,7 @@ public sealed class BacklogScanner
 
     private readonly ILibraryManager _library;
     private readonly StateStore _state;
+    private readonly ActivityLog _activity;
     private readonly object _lock = new();
     private List<Pending>? _cache;
     private string _cacheSig = string.Empty;
@@ -34,13 +35,25 @@ public sealed class BacklogScanner
     private DateTime _lastChange = DateTime.MinValue;
     private bool _dirty = true;
 
-    public BacklogScanner(ILibraryManager library, StateStore state)
+    public BacklogScanner(ILibraryManager library, StateStore state, ActivityLog activity)
     {
         _library = library;
         _state = state;
-        _library.ItemAdded += (_, _) => LibraryChanged();
+        _activity = activity;
+        _library.ItemAdded += (_, e) => { LogAdded(e.Item); LibraryChanged(); };
         _library.ItemUpdated += (_, _) => LibraryChanged();
         _library.ItemRemoved += (_, _) => LibraryChanged();
+    }
+
+    /// <summary>Jellyfin added a movie or episode: one line in the log (nothing else about the library is logged here).</summary>
+    private void LogAdded(BaseItem? item)
+    {
+        try
+        {
+            if (item == null || item.GetType().Name is not ("Movie" or "Episode") || string.IsNullOrEmpty(item.Path) || !VideoFiles.IsVideo(item.Path)) return;
+            _activity.WriteOnce(ActivityLog.KindFile, "added|" + item.Path, $"Added | {item.Path} | Jellyfin added it to the library");
+        }
+        catch (Exception) { }
     }
 
     public void LibraryChanged()
@@ -118,27 +131,53 @@ public sealed class BacklogScanner
     {
         var result = new List<Pending>();
         var minBytes = cfg.MinSizeMb * 1024L * 1024L;
+        var summary = new List<(string Name, int Videos, int Done, int Waiting)>();
 
         foreach (var lib in cfg.Libraries.Where(l => l.AutoProcess))
         {
             if (!Guid.TryParse(lib.LibraryId, out var guid)) continue;
             var profile = cfg.EffectiveProfile(lib);
             var label = profile.GetLabel();
+            int videos = 0, done = 0, waiting = 0;
 
             foreach (var it in Query(guid))
             {
                 var path = it.Path;
                 var id = it.Id.ToString("N");
-                if (!VideoFiles.IsVideo(path) || _state.IsProcessed(id, path)) continue;
+                if (!VideoFiles.IsVideo(path)) continue;
+                videos++;
+                if (_state.IsProcessed(id, path)) { done++; continue; }
 
                 // Never re-convert our own converted copies (kept-original mode).
-                if (!profile.DeleteOriginal && System.IO.Path.GetFileNameWithoutExtension(path).EndsWith(label, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!profile.DeleteOriginal && System.IO.Path.GetFileNameWithoutExtension(path).EndsWith(label, StringComparison.OrdinalIgnoreCase))
+                {
+                    _activity.WriteOnce(ActivityLog.KindDecision, "skip|" + path, $"Skipped | {path} | it is a converted copy made by this plugin");
+                    continue;
+                }
 
-                if (cfg.Excluded.Any(x => x.Covers(path))) continue;
-                if (!File.Exists(path) || (minBytes > 0 && FileMeta.Length(path) < minBytes)) continue;
+                if (cfg.Excluded.Any(x => x.Covers(path)))
+                {
+                    _activity.WriteOnce(ActivityLog.KindDecision, "skip|" + path, $"Skipped | {path} | excluded by you ({lib.Name})");
+                    continue;
+                }
+
+                if (!File.Exists(path)) continue;
+                if (minBytes > 0 && FileMeta.Length(path) < minBytes)
+                {
+                    _activity.WriteOnce(ActivityLog.KindDecision, "skip|" + path, $"Skipped | {path} | smaller than the minimum size ({cfg.MinSizeMb} MB)");
+                    continue;
+                }
+
                 result.Add(new Pending(id, path, profile, lib.Name, lib.LibraryId, it.DateCreated));
+                waiting++;
+                _activity.WriteOnce(ActivityLog.KindDecision, "wait|" + path, $"Waiting | {path} | Auto-convert library {lib.Name}, not converted yet");
             }
+
+            summary.Add((lib.Name, videos, done, waiting));
         }
+
+        foreach (var s in summary)
+            _activity.WriteOnce(ActivityLog.KindFile, "scan|" + s.Name, $"Scanned | library {s.Name} | {s.Videos} video(s), {s.Done} already converted or skipped, {s.Waiting} waiting");
 
         return result;
     }

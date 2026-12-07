@@ -31,13 +31,15 @@ public class TrashStore
     private readonly string _file;
     private readonly StateStore _state;
     private readonly ILogger<TrashStore> _log;
+    private readonly ActivityLog _activity;
     private readonly object _lock = new();
     private List<TrashEntry> _entries = new();
     private DateTime _lastPurge = DateTime.MinValue;
 
-    public TrashStore(StateStore state, ILogger<TrashStore> log)
+    public TrashStore(StateStore state, ActivityLog activity, ILogger<TrashStore> log)
     {
         _state = state;
+        _activity = activity;
         _log = log;
         _file = Path.Combine(state.DataDir, "trash.json");
         try
@@ -135,6 +137,7 @@ public class TrashStore
         if (copy) File.Copy(sourcePath, entry.TrashedPath);
         else File.Move(sourcePath, entry.TrashedPath); // same drive = rename; other drive = copy + delete
         lock (_lock) { _entries.Add(entry); Save(); }
+        _activity.Write(ActivityLog.KindFile, $"Held | {sourcePath} | kept {Math.Max(1, days)} day(s), until {entry.Expires:yyyy-MM-dd}{(copy ? " (copy; the file itself is overwritten in place)" : string.Empty)}");
         return entry;
     }
 
@@ -168,7 +171,7 @@ public class TrashStore
             if (!force && DateTime.Now - _lastPurge < TimeSpan.FromMinutes(1)) return 0;
             _lastPurge = DateTime.Now;
             var due = _entries.Where(e => e.Expires <= DateTime.Now).ToList();
-            foreach (var e in due) Remove(e);
+            foreach (var e in due) { Remove(e); _activity.Write(ActivityLog.KindFile, $"Deleted | {e.OriginalPath} | held copy expired"); }
             if (due.Count > 0) Save();
             return due.Count;
         }
@@ -203,6 +206,7 @@ public class TrashStore
             if (e == null) return false;
             Remove(e);
             Save();
+            _activity.Write(ActivityLog.KindFile, $"Deleted | {e.OriginalPath} | held copy deleted by you");
             return true;
         }
     }
@@ -231,6 +235,7 @@ public class TrashStore
             _state.MarkPath(target);
             Remove(e, withRelated: false);
             Save();
+            _activity.Write(ActivityLog.KindFile, $"Restored | {target} | the held original was put back by you");
             return target;
         }
     }

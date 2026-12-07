@@ -122,14 +122,34 @@ public static class SubtitleCheck
     /// subtitles into SRT as &lt;font&gt; tags, and styled-subtitle commands ({\fs60}, {\c&amp;H000000&amp;}, {\alpha&amp;HFF&amp;}, {\pos(...)})
     /// can be left in the text. Depending on the player they make text giant, black on black, see-through, off-screen, or show up as
     /// raw characters (Roku is the usual victim; phones mostly ignore them). Removing them leaves the text at the look set in Jellyfin;
-    /// italics, bold, underline and "show at the top" ({\an8}) stay.
+    /// italics, bold and underline stay. "Show at the top" ({\an8}) stays only when it is the exception (a few sign lines): when most
+    /// lines carry one, it is the track's style and would put every line in the top third of the screen, so it goes too.
     /// </summary>
-    public static string CleanSrt(string text) =>
-        Override.Replace(FontTag.Replace(text, string.Empty), m => Align.Match(m.Groups[1].Value) is { Success: true } a ? "{" + a.Value + "}" : string.Empty);
+    public static string CleanSrt(string text)
+    {
+        text = FontTag.Replace(text, string.Empty);
+        var keepPosition = PositionIsException(text);
+        return Override.Replace(text, m =>
+            keepPosition && Align.Match(m.Groups[1].Value) is { Success: true } a ? "{" + a.Value + "}" : string.Empty);
+    }
 
-    /// <summary>True when the SRT text carries any of the markup <see cref="CleanSrt"/> removes (a lone {\anN} doesn't count).</summary>
-    public static bool HasProblemTags(string text) =>
-        FontTag.IsMatch(text) || Override.Matches(text).Any(m => !System.Text.RegularExpressions.Regex.IsMatch(m.Groups[1].Value, @"^\\an[1-9]$"));
+    /// <summary>True when at most one line in five carries a position code (or there are no lines to judge): the codes are then deliberate.</summary>
+    private static bool PositionIsException(string text)
+    {
+        var cues = 0;
+        var positioned = 0;
+        foreach (var block in Regex.Split(text.Replace("\r", string.Empty, StringComparison.Ordinal), @"\n\s*\n"))
+        {
+            if (!Time.IsMatch(block)) continue;
+            cues++;
+            if (Align.IsMatch(block)) positioned++;
+        }
+
+        return cues > 0 && positioned * 5 <= cues;
+    }
+
+    /// <summary>True when the SRT text carries any of the markup <see cref="CleanSrt"/> removes (a few {\anN} sign lines don't count).</summary>
+    public static bool HasProblemTags(string text) => CleanSrt(text) != text;
 
     /// <summary>Line height as a share of the picture height: the biggest style font size over the canvas height (ASS default 288).</summary>
     public static double Scale(AssLook look) =>

@@ -9,6 +9,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 {
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
+        serviceCollection.AddSingleton<ActivityLog>();
         serviceCollection.AddSingleton<StateStore>();
         serviceCollection.AddSingleton<JobStore>();
         serviceCollection.AddSingleton<HandBrakeLocator>();

@@ -60,6 +60,7 @@ public class HandBrakeConverterController : ControllerBase
     private readonly TrashStore _trash;
     private readonly ILibraryManager _library;
     private readonly BacklogEstimator _eta;
+    private readonly ActivityLog _activity;
 
     public HandBrakeConverterController(
         ConversionService service,
@@ -71,8 +72,10 @@ public class HandBrakeConverterController : ControllerBase
         StateStore state,
         JobStore jobs,
         TrashStore trash,
-        ILibraryManager library)
+        ILibraryManager library,
+        ActivityLog activity)
     {
+        _activity = activity;
         _service = service;
         _backlog = backlog;
         _history = history;
@@ -85,6 +88,18 @@ public class HandBrakeConverterController : ControllerBase
         _library = library;
         _eta = new BacklogEstimator(backlog, jobs, history);
     }
+
+    /// <summary>Tools > Log: the newest lines of hbconverter.log (newest first). <c>kinds</c> = comma list of transcode, file, decision (empty = all).</summary>
+    [HttpGet("Log")]
+    public ActionResult GetLog([FromQuery] string? kinds = null, [FromQuery] int max = 300)
+    {
+        var wanted = new HashSet<string>((kinds ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(k => ActivityLog.Kinds.Contains(k)));
+        return Ok(new { Lines = _activity.Tail(Math.Clamp(max, 1, 2000), wanted) });
+    }
+
+    /// <summary>Everything the log keeps (14 days), oldest first, as a text file.</summary>
+    [HttpGet("Log/Download")]
+    public ActionResult DownloadLog() => File(System.Text.Encoding.UTF8.GetBytes(_activity.All()), "text/plain; charset=utf-8", "hbconverter.log");
 
     [HttpGet("Status")]
     public async Task<ActionResult> Status(CancellationToken ct)
