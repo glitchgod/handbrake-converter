@@ -81,7 +81,7 @@ public class TranscodeStore
                     if (session != null)
                     {
                         _data.Sessions.Add(session); added++; changed = true;
-                        if (session.Time > DateTime.Now.AddDays(-1)) _activity.Write(ActivityLog.KindTranscode, Describe(session));
+                        if (session.Time > DateTime.Now.AddDays(-1)) _activity.Write(ActivityLog.KindTranscode, LogLine(session));
                     }
                     else if (DateTime.Now - info.LastWriteTime > TimeSpan.FromMinutes(1)) { _data.Ignored.Add(name); changed = true; } // not still starting up
                 }
@@ -262,18 +262,8 @@ public class TranscodeStore
             + (parts.Count > 0 ? " | " + string.Join("; ", parts) : string.Empty) + (update ? " (details settled)" : string.Empty);
     }
 
-    /// <summary>What Jellyfin's ffmpeg log says it did (read after the fact, so there is no app or reason here).</summary>
-    private static string Describe(TranscodeSession s)
-    {
-        var parts = new List<string>
-        {
-            s.VideoTranscoded ? $"video {s.SrcVideo} -> {s.DstVideo}{(s.Hardware ? " (hardware)" : string.Empty)}" : "video copied",
-            s.AudioTranscoded ? $"audio {s.SrcAudio}{Channels(s.SrcAudioChannels)} -> {s.DstAudio}{Channels(s.DstAudioChannels)}" : "audio copied"
-        };
-        if (s.BurnedSubtitles) parts.Add("subtitles burned in");
-        if (s.Tonemapped) parts.Add("HDR tone-mapped");
-        return $"Transcode | {s.Path} | ffmpeg log {s.Id} | " + string.Join("; ", parts);
-    }
+    /// <summary>The log line for a transcode read from Jellyfin's ffmpeg log (no app or reason is known from there).</summary>
+    private static string LogLine(TranscodeSession s) => $"Transcode | {s.Path} | ffmpeg log {s.Id} | {Describe(s)}";
 
     private static bool IsPlaybackLog(string name) => name.StartsWith("FFmpeg.Transcode-", StringComparison.Ordinal) || name.StartsWith("FFmpeg.Remux-", StringComparison.Ordinal);
 
