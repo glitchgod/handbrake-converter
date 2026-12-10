@@ -8,12 +8,12 @@
     "category": "General",
     "versions": [
       {
-        "version": "1.0.2.0",
-        "changelog": "Removing an item from the Jellyfin library while it converts now stops the conversion and removes what it made, same as deleting the file.",
+        "version": "1.0.5.0",
+        "changelog": "Subtitles\n- Subtitles that sat in the top third of the screen are fixed: \"show at the top\" codes are kept only on a few sign lines; when most lines carry one, they are removed and the text goes back to the bottom.\nTools\n- Repair subtitles and Repair audio are now one Repair tool: one button finds every known problem (giant, invisible or top-of-screen subtitles, AAC surround audio) and one button repairs them all.\n- New Log: the plugin writes hbconverter.log in Jellyfin's log folder (a new file each day, files older than 14 days are deleted). It records playbacks Jellyfin had to convert (file, app, Jellyfin's reason), what happened to each file (added, scanned, skipped, converted, failed, swapped in, held, restored, deleted) and why a file was queued, picked or skipped, with the settings used.\n- Tools > Log shows the newest lines, filtered by playbacks, file events or decisions, with a Download button.",
         "targetAbi": "12.1.0.0",
-        "sourceUrl": "https://github.com/glitchgod/handbrake-converter/releases/download/v1.0.2.0/HandBrakeConverter_1.0.2.0.zip",
-        "checksum": "e06b987dacb19e85e751b57d5716de3f",
-        "timestamp": "2026-11-18T15:05:01Z"
+        "sourceUrl": "https://github.com/glitchgod/handbrake-converter/releases/download/v1.0.5.0/HandBrakeConverter_1.0.5.0.zip",
+        "checksum": "acd4f41188b0e59d43a346fa797bf7f7",
+        "timestamp": "2026-12-10T18:05:41Z"
       }
     ]
   }
