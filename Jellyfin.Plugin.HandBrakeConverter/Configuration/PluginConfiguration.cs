@@ -66,6 +66,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Videos added to an Auto-convert library after this was switched on go to the top of the queue, newest first.</summary>
     public bool NewFirst { get; set; }
 
+    /// <summary>With <see cref="NewFirst"/> on: a new video that needs converting stops the automatic conversion in progress (it is picked up again later). Off (default): the current video finishes first, then the new one.</summary>
+    public bool NewFirstStops { get; set; }
+
     /// <summary>When <see cref="NewFirst"/> was switched on (UTC); videos Jellyfin added from then on count as new. Set by the settings page.</summary>
     public DateTime NewFirstSince { get; set; }
 

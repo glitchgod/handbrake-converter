@@ -475,7 +475,7 @@ public sealed class ConversionService : BackgroundService
         var size = FileMeta.Length(target);
         var keepDays = Math.Max(0, cfg.KeepReplacedDays);
         var space = CheckSpace(cfg, Path.GetDirectoryName(target)!, target, size, keepDays > 0);
-        if (space != null) { _board.Rest("Waiting", space); return false; }
+        if (space != null) { _activity.WriteOnce(ActivityLog.KindDecision, "wait|" + target, $"Waiting | {target} | {space}"); _board.Rest("Waiting", space); return false; }
 
         var label = AudioFixLabel(fixes);
         _activity.Write(ActivityLog.KindDecision, $"Audio only | {target} | {(w.Job?.Kind == "audio" ? "audio repair" : newSignature != null ? "only the audio setting changed since it was converted" : "audio change")}: {label}; video and subtitles are not touched");
@@ -612,7 +612,7 @@ public sealed class ConversionService : BackgroundService
         try { await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { return; }
 
-        _activity.Write(ActivityLog.KindFile, "Started | plugin running");
+        _activity.Write(ActivityLog.KindFile, $"Started | plugin {Plugin.Instance?.Version} running");
         try { CleanupStaleTemps(); } catch (Exception ex) { _log.LogWarning(ex, "Startup clean-up failed"); }
 
         // Originals held by an older version were renamed so Jellyfin can't list them; a scan removes the duplicates it already made.
@@ -622,7 +622,7 @@ public sealed class ConversionService : BackgroundService
             try { _library.QueueLibraryScan(); } catch (Exception ex) { _log.LogWarning(ex, "Library scan request failed"); }
         }
 
-        await Task.WhenAll(_lanes.Select(l => Task.Run(() => LaneLoopAsync(l, stoppingToken), stoppingToken))).ConfigureAwait(false);
+        await Task.WhenAll(_lanes.Select(l => Task.Run(() => LaneLoopAsync(l, stoppingToken), stoppingToken)).Append(Task.Run(() => NewVideoLoopAsync(stoppingToken), stoppingToken))).ConfigureAwait(false);
     }
 
     private async Task LaneLoopAsync(Lane lane, CancellationToken stoppingToken)
@@ -663,6 +663,91 @@ public sealed class ConversionService : BackgroundService
             try { await _watcher.WaitAsync(TimeSpan.FromSeconds(didWork ? 3 : 30), stoppingToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
         }
+    }
+
+    // ------------------------------------------------------------------ new videos never wait behind a long conversion
+
+    private async Task NewVideoLoopAsync(CancellationToken ct)
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(60), ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+
+        while (!ct.IsCancellationRequested)
+        {
+            try { await CheckNewVideosAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex) { _log.LogWarning(ex, "Checking the new videos failed"); }
+
+            try { await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
+    /// <summary>
+    /// "New videos first" while every conversion slot is busy: new videos that would be skipped anyway (already the chosen format) are
+    /// checked and cleared right away; if one really needs converting, the automatic conversion in progress is stopped so it can go
+    /// first (that file is picked up again afterwards). A free slot needs none of this, it picks the new video up by itself.
+    /// </summary>
+    private async Task CheckNewVideosAsync(CancellationToken ct)
+    {
+        var cfg = Cfg;
+        if (!cfg.Enabled || !cfg.NewFirst || _state.Paused || !ScheduleEvaluator.IsAllowed(DateTime.Now, cfg)) return;
+
+        var active = _lanes.Where(l => l.Id < Math.Clamp(cfg.ParallelJobs, 1, MaxLanes)).Select(l => l.Board.Snapshot()).ToList();
+        if (active.Count == 0 || active.Any(s => s.CurrentFile.Length == 0)) return;
+
+        var fresh = _backlog.FindPending(cfg, 25).Where(p => BacklogScanner.IsRecent(p, cfg)).ToList();
+        if (fresh.Count == 0) return;
+        var launcher = _locator.Resolve(cfg.HandBrakePath);
+        var needsConversion = false;
+        foreach (var p in fresh)
+        {
+            lock (_claimLock)
+            {
+                if (_claims.ContainsKey(p.Path)) continue;
+                _claims[p.Path] = 0;
+            }
+
+            try
+            {
+                var why = launcher == null ? null : await QuickSkipReasonAsync(p, cfg, launcher, ct).ConfigureAwait(false);
+                if (why == null) { needsConversion = true; continue; }
+
+                _log.LogInformation("{Src}: {Why}", p.Path, why);
+                _state.MarkSkipped(p.ItemId, p.Path);
+                Record(new Work(p.ItemId, p.Path, p.Profile, null, p.Library), "Skipped", why + " (checked right away because it is a new video)");
+            }
+            finally { lock (_claimLock) _claims.Remove(p.Path); }
+        }
+
+        if (!needsConversion || !cfg.NewFirstStops) return;
+        foreach (var lane in _lanes)
+        {
+            var s = lane.Board.Snapshot();
+            if (s.CurrentFile.Length == 0 || s.CurrentJobId.Length > 0 || s.Progress >= 90 || fresh.Any(f => f.Path == s.CurrentFile)) continue;
+            lane.StopAuto = true;
+            _watcher.Wake();
+            _activity.Write(ActivityLog.KindDecision, $"Stopping | {s.CurrentFile} | a new video needs converting and goes first; this file is picked up again afterwards");
+            return;
+        }
+    }
+
+    /// <summary>Why a waiting Auto-convert file would be skipped without converting (already the chosen format, HDR left alone), or null when it needs converting.</summary>
+    private async Task<string?> QuickSkipReasonAsync(Pending p, PluginConfiguration cfg, HandBrakeLocator.Launcher launcher, CancellationToken ct)
+    {
+        if (!File.Exists(p.Path) || VideoFiles.Unsupported(p.Path, out _)) return null;
+        var (hb, _) = ResolveContainer(p.Profile, p.Path);
+        var info = await _probe.ProbeAsync(p.Path, ct).ConfigureAwait(false);
+        if (info == null) return null;
+        var note = await HdrDecisionAsync(hb, info, launcher, ct).ConfigureAwait(false);
+        if (note == null && cfg.SkipSameFormat && info.VideoCodec.Length > 0)
+        {
+            var target = HandBrakeArgs.Family(hb.Encoder);
+            if (target.Length > 0 && TranscodeLog.Family(info.VideoCodec) == target && (hb.MaxHeight <= 0 || info.Height <= hb.MaxHeight))
+                note = $"Already {TranscodeInsights.Name(target)}; re-encoding would only lose quality (convert it by hand to force it).";
+        }
+
+        return note;
     }
 
     /// <returns>true if something was processed (so the loop continues promptly).</returns>
@@ -726,12 +811,14 @@ public sealed class ConversionService : BackgroundService
         if (manual == null && auto == null && !inWindow)
         {
             var q = _jobs.QueuedCount();
+            _activity.WriteOnce(ActivityLog.KindDecision, "wait|window", $"Waiting | all conversions | outside the scheduled window ({q} queued)");
             _board.Rest("Waiting", q > 0 ? $"Outside the scheduled window ({q} queued)." : "Outside the scheduled window.");
             return false;
         }
 
         if (cfg.PauseWhileStreaming && _watcher.IsAnyoneWatching(cfg))
         {
+            _activity.WriteOnce(ActivityLog.KindDecision, "wait|streaming", "Waiting | all conversions | someone is playing media, so conversions start when it is idle");
             _board.Set(s => { s.State = "Waiting"; s.Message = "Someone is playing media; will start when idle."; });
             return false;
         }
@@ -798,7 +885,7 @@ public sealed class ConversionService : BackgroundService
 
         var (hb, ext) = ResolveContainer(profile, src);
         var signature = VideoSignature(hb);
-        _activity.Write(ActivityLog.KindDecision, $"Starting | {src} | {(w.Job != null ? "queued by you" : "Auto-convert " + w.Origin)}{(w.Job is { Force: true } ? ", convert again" : string.Empty)} | " + ActivityLog.Describe(hb, ext, profile.DeleteOriginal));
+        _activity.WriteOnce(ActivityLog.KindDecision, "start|" + src, $"Starting | {src} | {(w.Job != null ? "queued by you" : "Auto-convert " + w.Origin)}{(w.Job is { Force: true } ? ", convert again" : string.Empty)} | " + ActivityLog.Describe(hb, ext, profile.DeleteOriginal));
 
         // Already converted with these very video/audio settings (e.g. 3 of 9 episodes done by hand earlier)? Then the video is not
         // touched again. If only the subtitles are not what the settings ask for, they alone are fixed (fast, no re-encode);
@@ -867,6 +954,7 @@ public sealed class ConversionService : BackgroundService
         if (space != null)
         {
             _log.LogWarning("Not converting {Src}: {Why}", src, space);
+            _activity.WriteOnce(ActivityLog.KindDecision, "wait|" + src, $"Waiting | {src} | {space}");
             _board.Rest("Waiting", space);
             return false;
         }
@@ -929,6 +1017,8 @@ public sealed class ConversionService : BackgroundService
         var plan = new Plan(w, hb, src, final, final + ".hbtmp", size, keepDays, info) { Signature = signature, SubPlan = subPlan, Ffmpeg = ffmpeg,
             InPlace = inPlace, AudioTracks = audioTracks, AudioStreams = audioStreams, Deinterlace = deinterlace,
             LinkNote = !isLinked ? string.Empty : inPlace ? $"; the file was {linkedHow}, so every link to it now holds the converted video" : $"; the file was {linkedHow}, so the other copy still holds the old data" };
+        if (info != null) _activity.Write(ActivityLog.KindDecision, $"Source | {src} | {ActivityLog.Describe(info)} | {FileMeta.Length(src) / 1048576} MB");
+        _activity.Write(ActivityLog.KindDecision, $"Plan | {src} | audio: {(audioTracks != null ? $"keeping {audioTracks.Length} of {info?.AudioTracks} track(s)" : "all tracks")}; subtitles: {(subPlan != null ? subPlan.Summary : hb.SubtitleMode)}{(deinterlace ? "; interlaced picture will be cleaned up" : string.Empty)}{(inPlace ? "; the file is linked, so it is overwritten in place" : string.Empty)} | HandBrake: {string.Join(' ', HandBrakeArgs.Build(hb, "in", "out"))}");
         TryDelete(plan.Temp);
         _state.TrackTemp(plan.Temp);
         WatchItem(plan);
@@ -1080,7 +1170,7 @@ public sealed class ConversionService : BackgroundService
                 {
                     _stopAuto = false;
                     _log.LogInformation("Automatic conversion of {Src} stopped to let queued jobs run", p.Source);
-                    Record(p.Work, "Skipped", "Stopped so your queued job could run; it will be picked up again afterwards", seconds: p.Clock.Elapsed.TotalSeconds);
+                    Record(p.Work, "Skipped", "Stopped so a new video or your queued job could go first; it will be picked up again afterwards", seconds: p.Clock.Elapsed.TotalSeconds);
                     _board.Rest("Idle", "Stopped the automatic conversion; starting your queued job.");
                 }
                 else if (stop == "stall")
@@ -1107,7 +1197,12 @@ public sealed class ConversionService : BackgroundService
 
             var exit = await run.WaitAsync().ConfigureAwait(false);
             if (exit == 0 && File.Exists(p.Temp) && new FileInfo(p.Temp).Length > 100_000)
+            {
+                var took = p.Clock.Elapsed.TotalSeconds;
+                var speed = p.SourceInfo is { Duration: > 0 } && took > 1 ? $", {(p.SourceInfo.Duration / took).ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)}x playback speed" : string.Empty;
+                _activity.Write(ActivityLog.KindDecision, $"Encoded | {p.Source} | HandBrake finished in {ActivityLog.Duration(took)}{speed}; new file {new FileInfo(p.Temp).Length / 1048576} MB");
                 return p.SubPlan is { Keep.Count: > 0 } ? await AddSubtitlesAsync(p, ct).ConfigureAwait(false) : true;
+            }
 
             _log.LogError("HandBrake failed (exit {Code}) on {Src}. Last output:\n{Tail}", exit, p.Source, run.AllOutput());
             TryDelete(p.Temp);
@@ -1143,7 +1238,7 @@ public sealed class ConversionService : BackgroundService
 
         if (p.Job == null && tail == "stopped")
         {
-            Record(p.Work, "Skipped", "Stopped so your queued job could run; it will be picked up again afterwards", seconds: p.Clock.Elapsed.TotalSeconds);
+            Record(p.Work, "Skipped", "Stopped so a new video or your queued job could go first; it will be picked up again afterwards", seconds: p.Clock.Elapsed.TotalSeconds);
             _board.Rest("Idle", "Stopped the automatic conversion; starting your queued job.");
             return false;
         }
@@ -1587,7 +1682,7 @@ public sealed class ConversionService : BackgroundService
         var size = FileMeta.Length(target);
         var keepDays = profile.DeleteOriginal ? Math.Max(0, cfg.KeepReplacedDays) : 0;
         var space = CheckSpace(cfg, dir, target, size, keepDays > 0);
-        if (space != null) { _board.Rest("Waiting", space); return false; }
+        if (space != null) { _activity.WriteOnce(ActivityLog.KindDecision, "wait|" + target, $"Waiting | {target} | {space}"); _board.Rest("Waiting", space); return false; }
 
         var plan = new Plan(w, hb, target, target, target + ".hbtmp", size, keepDays, info) { Signature = VideoSignature(hb) };
         TryDelete(plan.Temp);
@@ -1720,7 +1815,12 @@ public sealed class ConversionService : BackgroundService
         }
 
         // Compare the result with the source: length, audio/subtitle tracks, chapters and HDR (catches truncated or broken encodes).
-        if (!cfg.VerifyDuration) return true;
+        if (!cfg.VerifyDuration)
+        {
+            _activity.Write(ActivityLog.KindDecision, $"Checked | {p.Source} | the result was not compared with the source (the check is switched off in the settings)");
+            return true;
+        }
+
         _board.Set(s => { s.State = "Verifying"; s.Message = "Checking the converted file…"; s.Progress = 100; });
         var result = await _probe.ProbeAsync(p.Temp, ct).ConfigureAwait(false);
         var bad = p.SourceInfo == null || result == null
@@ -1728,7 +1828,11 @@ public sealed class ConversionService : BackgroundService
             : ResultCheck.Problem(p.SourceInfo, result, p.HandBrake, Path.GetExtension(p.Final).Equals(".mp4", StringComparison.OrdinalIgnoreCase), p.SubPlan?.Keep.Count, p.AudioTracks?.Length);
         if (bad == null && p.SubPlan is { Keep.Count: > 0 } && p.Ffmpeg != null)
             bad = await CheckSubtitlesAsync(p.Ffmpeg, p.Source, p.Temp, p.SubPlan, job, ct).ConfigureAwait(false);
-        if (bad == null) return true;
+        if (bad == null)
+        {
+            _activity.Write(ActivityLog.KindDecision, $"Checked | {p.Source} | the new file passed every check (length, tracks, chapters, HDR, subtitles) | new file: {ActivityLog.Describe(result!)}");
+            return true;
+        }
 
         TryDelete(p.Temp);
         _log.LogError("{Src}: {Why}", p.Source, bad);
@@ -1901,6 +2005,7 @@ public sealed class ConversionService : BackgroundService
         var histId = Record(p.Work, "Converted", outcome, p.SourceSize, outSize, p.Clock.Elapsed.TotalSeconds, Path.GetFileName(p.Final));
         if (carry != null) _mover.Register(carry, histId);
         _board.Rest("Idle", "Finished " + Path.GetFileName(p.Final));
+        _activity.Write(ActivityLog.KindFile, $"Library scan | {p.Final} | Jellyfin was asked to scan so it picks up the new file");
 
         try { _library.QueueLibraryScan(); } catch (Exception ex) { _log.LogWarning(ex, "Library scan request failed"); }
     }
@@ -1988,7 +2093,7 @@ public sealed class ConversionService : BackgroundService
             JobId = w.Job?.Id ?? string.Empty
         };
         _history.Add(entry);
-        _activity.Write(ActivityLog.KindFile, $"{result} | {w.Path} | {detail}{(oldBytes > 0 && newBytes > 0 ? $" ({oldBytes / 1048576} MB -> {newBytes / 1048576} MB)" : string.Empty)}");
+        _activity.Write(ActivityLog.KindFile, $"{result} | {w.Path} | {detail}{(seconds >= 1 ? " in " + ActivityLog.Duration(seconds) : string.Empty)}{(oldBytes > 0 && newBytes > 0 ? $" ({oldBytes / 1048576} MB -> {newBytes / 1048576} MB)" : string.Empty)}");
         return entry.Id;
     }
 

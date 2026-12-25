@@ -242,6 +242,48 @@ public class TranscodeStore
         }
     }
 
+    private static readonly System.Text.RegularExpressions.Regex SpeedRx = new(@"speed=\s*([0-9]+(?:\.[0-9]+)?)x", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex DropRx = new(@"drop=\s*(\d+)", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// How fast Jellyfin's ffmpeg converted a playback (1.0x = exactly as fast as it plays, below that the picture stutters) and how many
+    /// frames it dropped, read from the end of that playback's log. null when no log of it is found or it has no speed line.
+    /// </summary>
+    public (double Speed, int Dropped)? Health(string videoPath, DateTime since)
+    {
+        try
+        {
+            if (videoPath.Length == 0 || !Directory.Exists(_logDir)) return null;
+            var logs = new DirectoryInfo(_logDir).EnumerateFiles("FFmpeg.*-*.log")
+                .Where(f => IsPlaybackLog(f.Name) && f.LastWriteTime >= since.AddMinutes(-5))
+                .OrderByDescending(f => f.LastWriteTime).Take(8).ToList();
+            foreach (var f in logs)
+            {
+                using var fs = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var head = new byte[(int)Math.Min(16 * 1024, fs.Length)];
+                var n = fs.Read(head, 0, head.Length);
+                if (!System.Text.Encoding.UTF8.GetString(head, 0, n).Contains(videoPath, StringComparison.Ordinal)) continue;
+
+                var tailLength = (int)Math.Min(16 * 1024, fs.Length);
+                fs.Seek(fs.Length - tailLength, SeekOrigin.Begin);
+                var tail = new byte[tailLength];
+                var read = fs.Read(tail, 0, tail.Length);
+                var text = System.Text.Encoding.UTF8.GetString(tail, 0, read);
+                var speeds = SpeedRx.Matches(text);
+                if (speeds.Count == 0) return null;
+                var drops = DropRx.Matches(text);
+                return (double.Parse(speeds[^1].Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture),
+                    drops.Count > 0 ? int.Parse(drops[^1].Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "Could not read the speed of the playback of {Path}", videoPath);
+        }
+
+        return null;
+    }
+
     public List<PlaybackRecord> Plays(int days)
     {
         var cutoff = DateTime.Now.AddDays(-days);
@@ -254,16 +296,23 @@ public class TranscodeStore
     private static string Describe(PlaybackRecord r, bool update)
     {
         var parts = new List<string>();
-        if (!r.VideoDirect) parts.Add($"video {r.SrcVideo} -> {r.DstVideo}");
+        if (!r.VideoDirect) parts.Add($"video {r.SrcVideo} {r.SrcHeight}p -> {r.DstVideo} {r.DstHeight}p");
         if (!r.AudioDirect) parts.Add($"audio {r.SrcAudio}{Channels(r.SrcAudioChannels)} -> {r.DstAudio}{Channels(r.DstAudioChannels)}");
         if (r.SrcSubtitle.Length > 0) parts.Add($"subtitles {r.SrcSubtitle}{(r.SubtitleExternal ? " (separate file)" : string.Empty)}");
+        else if (r.SubtitleList.Length > 0) parts.Add("file has subtitles " + r.SubtitleList);
         var reason = r.Reasons.Count == 0 ? "no reason given" : string.Join(", ", r.Reasons.Select(TranscodeInsights.Friendly));
         return $"Playback | {r.Path} | app {(r.Client.Length > 0 ? r.Client : "unknown")} | {r.Method} | reason: {reason}"
-            + (parts.Count > 0 ? " | " + string.Join("; ", parts) : string.Empty) + (update ? " (details settled)" : string.Empty);
+            + (parts.Count > 0 ? " | " + string.Join("; ", parts) : string.Empty)
+            + (ActivityLog.Change(r.SrcKbps > 0 ? r.SrcKbps : r.SrcVideoKbps, r.DstKbps) is { Length: > 0 } change && !r.VideoDirect ? " | " + change : string.Empty)
+            + (update ? " (details settled)" : string.Empty);
     }
 
     /// <summary>The log line for a transcode read from Jellyfin's ffmpeg log (no app or reason is known from there).</summary>
-    private static string LogLine(TranscodeSession s) => $"Transcode | {s.Path} | ffmpeg log {s.Id} | {Describe(s)}";
+    private static string LogLine(TranscodeSession s)
+    {
+        var change = s.VideoTranscoded ? ActivityLog.Change(s.SrcVideoKbps > 0 ? s.SrcVideoKbps : s.SrcKbps, s.DstVideoKbps) : string.Empty;
+        return $"Transcode | {s.Path} | ffmpeg log {s.Id} | {Describe(s)}" + (change.Length > 0 ? " | " + change : string.Empty);
+    }
 
     private static bool IsPlaybackLog(string name) => name.StartsWith("FFmpeg.Transcode-", StringComparison.Ordinal) || name.StartsWith("FFmpeg.Remux-", StringComparison.Ordinal);
 

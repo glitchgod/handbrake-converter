@@ -291,6 +291,14 @@
                         <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="NewFirst" /><span>New videos go to the top of the queue</span></label>
                         <div class="fieldDescription checkboxFieldDescription">Videos added to a library with Auto-convert on, from the moment you switch this on, are converted first, newest first, ahead of manual jobs and other libraries (still only inside your time windows).</div>
                     </div>
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="NewFirstMode">When a new video needs converting while another is converting</label>
+                        <select is="emby-select" id="NewFirstMode" class="emby-select-withcolor emby-select">
+                            <option value="finish">Finish the current video, then the new one (suggested)</option>
+                            <option value="stop">Stop the current video now and do the new one (it restarts later)</option>
+                        </select>
+                        <div class="fieldDescription">New videos that need no converting (already the chosen format) are cleared right away either way.</div>
+                    </div>
                 </div>
                 <div class="verticalSection">
                     <h2 class="sectionTitle">When to convert</h2>
@@ -417,9 +425,23 @@
                 </details>
 
                 <details class="hbFold" data-sub="log"><summary>Log <span class="hbSumNote">playbacks, file events, decisions</span></summary>
-                    <div class="fieldDescription">The plugin writes what it does to hbconverter.log in Jellyfin's own log folder: which playbacks Jellyfin had to convert and why, what happened to each file, and why a file was queued, picked or skipped. A new file starts every day and files older than 14 days are deleted. File paths are in it and it stays on the server unless you download it.</div>
+                    <div class="fieldDescription">The plugin writes what it does to hbconverter.log in Jellyfin's own log folder: every playback with how good it was (GOOD, OK, DEGRADED or FAILED), what happened to each file during conversion, and why a file was queued, picked or skipped. A new file starts every day and files older than 14 days are deleted. File paths are in it and it stays on the server unless you download it.</div>
+                    <div class="selectContainer" style="max-width:20em">
+                        <label class="selectLabel" for="hbLogMax">Lines to show</label>
+                        <select is="emby-select" id="hbLogMax" class="emby-select-withcolor emby-select">
+                            <option value="300">300 (newest)</option>
+                            <option value="500">500</option>
+                            <option value="1000">1,000</option>
+                            <option value="2000">2,000</option>
+                            <option value="3000">3,000</option>
+                            <option value="5000">5,000</option>
+                            <option value="10000">10,000 (slow)</option>
+                            <option value="50000">50,000 (very slow)</option>
+                        </select>
+                        <div class="fieldDescription">How many of the newest lines to load; big numbers take a while, and Download always gives everything the log keeps.</div>
+                    </div>
                     <div class="hbRow">
-                        <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" class="hbLogKind" value="transcode" checked /><span>Playbacks converted</span></label></div>
+                        <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" class="hbLogKind" value="transcode" checked /><span>Playbacks</span></label></div>
                         <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" class="hbLogKind" value="file" checked /><span>File events</span></label></div>
                         <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" class="hbLogKind" value="decision" checked /><span>Decisions</span></label></div>
                     </div>
@@ -1325,23 +1347,26 @@
             var view = $('#hbLogView'), msg = $('#hbLogMsg');
             if (kinds.length === 0) { view.textContent = ''; msg.textContent = 'Tick at least one kind of line.'; return; }
             msg.textContent = 'Loading…';
-            return api('GET', 'Log?max=300&kinds=' + encodeURIComponent(kinds.join(','))).then(function (r) {
+            var max = parseInt($('#hbLogMax').value, 10) || 300;
+            return api('GET', 'Log?max=' + max + '&kinds=' + encodeURIComponent(kinds.join(','))).then(function (r) {
                 var lines = r.Lines || [];
                 view.textContent = lines.join('\n');
-                msg.textContent = lines.length === 0 ? 'Nothing logged yet for these kinds.' : 'Newest ' + lines.length + ' line(s), newest first.';
+                msg.textContent = lines.length === 0 ? 'Nothing logged yet for these kinds.' : 'Newest ' + lines.length + ' line(s), newest first.' + (lines.length >= max ? ' There may be more: pick a bigger number.' : '');
             }, function (x) { errText(x, 'Could not read the log.').then(function (t) { msg.textContent = t; }); });
         }
+        try { var savedMax = localStorage.getItem('hbLogMax'); if (savedMax && $('#hbLogMax option[value="' + savedMax + '"]')) $('#hbLogMax').value = savedMax; } catch (e) { }
+        $('#hbLogMax').addEventListener('change', function () { try { localStorage.setItem('hbLogMax', $('#hbLogMax').value); } catch (e) { } refreshLog(); });
         $('#hbLogRefresh').addEventListener('click', refreshLog);
         $$('.hbLogKind').forEach(function (c) { c.addEventListener('change', refreshLog); });
+        // The browser downloads the file itself (the server sends it as an attachment), which works on phones too.
+        // Nothing was visible before, so say what happened and keep a plain link for browsers that block the automatic one.
         $('#hbLogDownload').addEventListener('click', function () {
             var msg = $('#hbLogMsg');
-            ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('HandBrakeConverter/Log/Download'), dataType: 'text' }).then(function (text) {
-                var a = document.createElement('a');
-                a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-                a.download = 'hbconverter.log';
-                document.body.appendChild(a); a.click(); document.body.removeChild(a);
-                setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-            }, function (x) { errText(x, 'Could not download the log.').then(function (t) { msg.textContent = t; }); });
+            var url = ApiClient.getUrl('HandBrakeConverter/Log/Download', { api_key: ApiClient.accessToken() });
+            var a = document.createElement('a');
+            a.href = url; a.download = 'hbconverter.log'; a.style.display = 'none';
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            msg.innerHTML = 'Downloading hbconverter.log… nothing happened? <a href="' + esc(url) + '" target="_blank" rel="noopener" style="color:#00a4dc">Tap here</a>.';
         });
 
         // ---------------------------------------------------------------- suggestions from Jellyfin's transcode logs
@@ -1503,6 +1528,7 @@
                 $('#MinSizeMb').value = cfg.MinSizeMb || 0;
                 $('#KeepReplacedDays').value = cfg.KeepReplacedDays == null ? 7 : cfg.KeepReplacedDays;
                 $('#WindowEndMode').value = cfg.FinishCurrentAfterWindow === false ? 'stop' : 'finish';
+                $('#NewFirstMode').value = cfg.NewFirstStops ? 'stop' : 'finish';
                 $('#LinkedFiles').value = cfg.LinkedFiles || 'inplace';
                 $('#ParallelJobs').value = cfg.ParallelJobs || 1;
                 $('#StallMinutes').value = cfg.StallMinutes == null ? 30 : cfg.StallMinutes;
@@ -1543,6 +1569,7 @@
                 c.MinSizeMb = intOf('MinSizeMb', 0, 0);
                 c.KeepReplacedDays = intOf('KeepReplacedDays', 7, 0);
                 c.FinishCurrentAfterWindow = $('#WindowEndMode').value !== 'stop';
+                c.NewFirstStops = $('#NewFirstMode').value === 'stop';
                 c.TrashFolder = $('#TrashFolder').value.trim();
                 c.Defaults = readProfile($('#hbDefaults'));
                 c.Libraries = readLibraries();

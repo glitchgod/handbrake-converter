@@ -1,3 +1,15 @@
+Settings
+- New videos first now really goes first: while a long conversion is running, a new video that needs no converting (already the chosen format) is checked and cleared right away, and one that does need converting stops the conversion in progress (it is picked up again afterwards). New choice under Queue order: finish the current video first (default, no progress lost) or stop it right away.
+Tools
+- Log: every playback that ends now gets a "Playback ended" line with how long it was watched, how it played and a status: GOOD (nothing converted), OK, DEGRADED (picture quality cut, or the server converted slower than playback so it would buffer) or FAILED. The server's conversion speed is read from Jellyfin's ffmpeg log.
+- Log: conversions now show more of what happens: the source file's tracks, the plan (audio and subtitles kept, HandBrake settings), how long the encode took, the checks the new file passed, the library scan, when Jellyfin drops the old item, and the carry-over of watch data.
+- Log: a file that has to wait now says why (not enough disk space, someone is playing, outside the schedule) instead of repeating "Starting" every 30 seconds; repeated lines are shown once per 30 minutes.
+- Log: playback lines list the subtitle tracks the file has.
+- Log: choose how many lines to show: 300, 500, 1,000, 2,000, 3,000, 5,000, 10,000 or 50,000.
+- Log: every playback Jellyfin converted now shows the original and the new bitrate (for example "bitrate 18.4 Mbps -> 4 Mbps (cut 78%)") and the resolution before and after, so you can see when a client's bitrate limit is what lowers the quality. The Started line shows the plugin version.
+Fixes
+- Tools > Log: the Download button now downloads hbconverter.log (it did nothing before) and says what it is doing.
+
 Subtitles
 - Subtitles that sat in the top third of the screen are fixed: "show at the top" codes are kept only on a few sign lines; when most lines carry one, they are removed and the text goes back to the bottom.
 Tools

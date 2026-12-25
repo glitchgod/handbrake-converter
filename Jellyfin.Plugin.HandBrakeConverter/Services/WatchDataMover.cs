@@ -51,13 +51,15 @@ public class WatchDataMover
     private readonly ILibraryManager _library;
     private readonly IServiceProvider _services;
     private readonly HistoryStore _history;
+    private readonly ActivityLog _activity;
     private readonly ILogger<WatchDataMover> _log;
     private readonly string _file;
     private readonly object _lock = new();
     private List<PendingMove> _pending = new();
 
-    public WatchDataMover(ILibraryManager library, IServiceProvider services, StateStore state, HistoryStore history, ILogger<WatchDataMover> log)
+    public WatchDataMover(ILibraryManager library, IServiceProvider services, StateStore state, HistoryStore history, ActivityLog activity, ILogger<WatchDataMover> log)
     {
+        _activity = activity;
         _library = library;
         _services = services;
         _history = history;
@@ -317,6 +319,7 @@ public class WatchDataMover
     private void Finish(PendingMove m, string note)
     {
         lock (_lock) { _pending.RemoveAll(x => x.Id == m.Id); Save(); }
+        _activity.Write(ActivityLog.KindFile, $"Watch data | {m.NewPath} | {note}");
         if (!string.IsNullOrEmpty(m.HistoryId)) _history.Annotate(m.HistoryId, note);
     }
 

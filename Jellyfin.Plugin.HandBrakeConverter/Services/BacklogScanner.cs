@@ -42,7 +42,7 @@ public sealed class BacklogScanner
         _activity = activity;
         _library.ItemAdded += (_, e) => { LogAdded(e.Item); LibraryChanged(); };
         _library.ItemUpdated += (_, _) => LibraryChanged();
-        _library.ItemRemoved += (_, _) => LibraryChanged();
+        _library.ItemRemoved += (_, e) => { LogRemoved(e.Item); LibraryChanged(); };
     }
 
     /// <summary>Jellyfin added a movie or episode: one line in the log (nothing else about the library is logged here).</summary>
@@ -52,6 +52,17 @@ public sealed class BacklogScanner
         {
             if (item == null || item.GetType().Name is not ("Movie" or "Episode") || string.IsNullOrEmpty(item.Path) || !VideoFiles.IsVideo(item.Path)) return;
             _activity.WriteOnce(ActivityLog.KindFile, "added|" + item.Path, $"Added | {item.Path} | Jellyfin added it to the library");
+        }
+        catch (Exception) { }
+    }
+
+    /// <summary>Jellyfin dropped a movie or episode from the library (for example because the file was replaced by one with a new extension).</summary>
+    private void LogRemoved(BaseItem? item)
+    {
+        try
+        {
+            if (item == null || item.GetType().Name is not ("Movie" or "Episode") || string.IsNullOrEmpty(item.Path) || !VideoFiles.IsVideo(item.Path)) return;
+            _activity.Write(ActivityLog.KindFile, $"Removed | {item.Path} | Jellyfin dropped it from the library");
         }
         catch (Exception) { }
     }

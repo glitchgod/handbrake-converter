@@ -38,7 +38,7 @@ public sealed class ActivityLog
     private readonly string _current;
     private readonly ILogger<ActivityLog> _log;
     private readonly object _lock = new();
-    private readonly Dictionary<string, string> _once = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Message, DateTime At)> _once = new(StringComparer.Ordinal);
     private DateTime _day = DateTime.Today;
 
     public ActivityLog(IApplicationPaths paths, ILogger<ActivityLog> log)
@@ -85,16 +85,16 @@ public sealed class ActivityLog
     }
 
     /// <summary>
-    /// Adds a line unless the same <paramref name="key"/> was last logged with the same message (a library scan repeats every few
-    /// minutes and must not repeat every skip each time). A changed message is logged again.
+    /// Adds a line unless the same <paramref name="key"/> was logged with the same message in the last 30 minutes (a library scan or a
+    /// wait repeats every few seconds or minutes and must not fill the log). A changed message, or the same one half an hour later, is logged.
     /// </summary>
     public void WriteOnce(string kind, string key, string message)
     {
         lock (_lock)
         {
-            if (_once.TryGetValue(key, out var last) && last == message) return;
+            if (_once.TryGetValue(key, out var last) && last.Message == message && DateTime.Now - last.At < TimeSpan.FromMinutes(30)) return;
             if (_once.Count >= MaxRemembered) _once.Clear();
-            _once[key] = message;
+            _once[key] = (message, DateTime.Now);
         }
 
         Write(kind, message);
@@ -128,6 +128,44 @@ public sealed class ActivityLog
             foreach (var path in LogFiles(newestFirst: false))
                 foreach (var line in ReadLines(path)) sb.Append(line).Append('\n');
         return sb.ToString();
+    }
+
+    // ------------------------------------------------------------------ bitrates, in words
+
+    /// <summary>"18.4 Mbps" or "850 kbps".</summary>
+    public static string Rate(int kbps) =>
+        kbps >= 1000 ? (kbps / 1000.0).ToString("0.#", CultureInfo.InvariantCulture) + " Mbps" : kbps.ToString(CultureInfo.InvariantCulture) + " kbps";
+
+    /// <summary>"bitrate 18.4 Mbps -> 4 Mbps (cut 78%)"; empty when either side is unknown.</summary>
+    public static string Change(int fromKbps, int toKbps)
+    {
+        if (fromKbps <= 0 || toKbps <= 0) return string.Empty;
+        var text = "bitrate " + Rate(fromKbps) + " -> " + Rate(toKbps);
+        if (toKbps < fromKbps * 0.9) text += $" (cut {100 - (int)Math.Round(toKbps * 100.0 / fromKbps)}%)";
+        return text;
+    }
+
+    /// <summary>"1h 12m", "12m 03s" or "45s".</summary>
+    public static string Duration(double seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes:00}m" : t.TotalMinutes >= 1 ? $"{t.Minutes}m {t.Seconds:00}s" : $"{t.Seconds}s";
+    }
+
+    private static string ChannelText(int n) => n switch { 0 => string.Empty, 1 => " mono", 2 => " stereo", 6 => " 5.1", 8 => " 7.1", _ => " " + n + "ch" };
+
+    /// <summary>A file's tracks in one line: "video hevc 2160p 10-bit HDR; audio eac3 5.1, aac stereo; 2 subtitle track(s); 7 chapter(s); 1h 32m".</summary>
+    public static string Describe(MediaInfo i)
+    {
+        var parts = new List<string>
+        {
+            $"video {(i.VideoCodec.Length > 0 ? i.VideoCodec : "unknown")}{(i.Height > 0 ? " " + i.Height + "p" : string.Empty)} {i.BitDepth}-bit{(i.IsHdr ? " HDR" : string.Empty)}{(i.DolbyVision ? " Dolby Vision" : string.Empty)}",
+            i.Audio is { Count: > 0 } ? "audio " + string.Join(", ", i.Audio.Select(a => a.Codec + ChannelText(a.Channels))) : $"{i.AudioTracks} audio track(s)",
+            $"{i.SubtitleTracks} subtitle track(s)"
+        };
+        if (i.Chapters > 0) parts.Add($"{i.Chapters} chapter(s)");
+        if (i.Duration > 0) parts.Add(Duration(i.Duration));
+        return string.Join("; ", parts);
     }
 
     // ------------------------------------------------------------------ settings, in one line

@@ -31,6 +31,12 @@ public class TranscodeSession
     /// <summary>Channels of the source audio track (2 = stereo, 6 = 5.1); 0 when unknown.</summary>
     public int SrcAudioChannels { get; set; }
 
+    /// <summary>Bitrates in kb/s (0 = unknown): the whole source file, its video stream, and what Jellyfin asked ffmpeg for.</summary>
+    public int SrcKbps { get; set; }
+    public int SrcVideoKbps { get; set; }
+    public int DstVideoKbps { get; set; }
+    public int DstAudioKbps { get; set; }
+
     public bool AudioTranscoded { get; set; }
     public string DstAudio { get; set; } = string.Empty;
 
@@ -54,7 +60,16 @@ public static class TranscodeLog
     private static readonly Regex MapIn = new(@"-map\s+0:(\d+)", RegexOptions.Compiled);
     private static readonly Regex InputArg = new(@"-i\s+(?:file:)?""[^""]*""|-i\s+\S+", RegexOptions.Compiled);
     private static readonly Regex Burn = new(@"\boverlay(?:_\w+)?\b|\bsubtitles=|\bass=", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex TotalRate = new(@"\bbitrate:\s*(\d+)\s*kb/s", RegexOptions.Compiled);
+    private static readonly Regex StreamRate = new(@",\s*(\d+)\s*kb/s", RegexOptions.Compiled);
+    private static readonly Regex VideoRate = new(@"-b:v(?::\d+)?\s+(\d+)([kK]?)", RegexOptions.Compiled);
+    private static readonly Regex MaxRate = new(@"-maxrate(?::\w+)?\s+(\d+)([kK]?)", RegexOptions.Compiled);
+    private static readonly Regex AudioRate = new(@"-(?:b:a|ab)(?::\d+)?\s+(\d+)([kK]?)", RegexOptions.Compiled);
     private static readonly Regex NameTime = new(@"-(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})", RegexOptions.Compiled);
+
+    /// <summary>A bitrate from the ffmpeg command line in kb/s (Jellyfin writes bits per second; a trailing k means kilobits), or 0.</summary>
+    private static int Kbps(Match m) =>
+        !m.Success ? 0 : (int)Math.Min(int.MaxValue, long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) / (m.Groups[2].Value.Length > 0 ? 1 : 1000));
 
     /// <summary>Codec family for an ffmpeg codec or encoder name ("libx264", "h264_nvenc", "hevc" -> h264 / hevc ...).</summary>
     public static string Family(string name)
@@ -100,6 +115,16 @@ public static class TranscodeLog
 
         var video = input.OrderBy(k => k.Key).Where(k => k.Value.Kind == "Video").Select(k => VideoRest.Match(k.Value.Text)).FirstOrDefault(v => v.Success);
         if (video == null) return null; // audio-only (music)
+
+        // Bitrates: the whole file and the video stream as ffmpeg saw them, and what Jellyfin told ffmpeg to produce.
+        var srcKbps = 0;
+        foreach (var line in lines.Skip(inputAt + 1).Take(end - inputAt - 1))
+            if (line.TrimStart().StartsWith("Duration:", StringComparison.Ordinal) && TotalRate.Match(line) is { Success: true } tr) { srcKbps = int.Parse(tr.Groups[1].Value, CultureInfo.InvariantCulture); break; }
+        var videoText = input.OrderBy(k => k.Key).Where(k => k.Value.Kind == "Video" && VideoRest.IsMatch(k.Value.Text)).Select(k => k.Value.Text).FirstOrDefault() ?? string.Empty;
+        var srcVideoKbps = StreamRate.Match(videoText) is { Success: true } sr ? int.Parse(sr.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+        var dstVideoKbps = Kbps(MaxRate.Match(flags)); // the cap Jellyfin set (hardware encoders also get the same value as -b:v)
+        if (dstVideoKbps == 0) dstVideoKbps = Kbps(VideoRate.Match(flags));
+        var dstAudioKbps = Kbps(AudioRate.Match(flags));
 
         var vc = VCodec.Match(flags);
         if (!vc.Success) return null;
@@ -163,6 +188,10 @@ public static class TranscodeLog
             SrcAudio = srcAudio,
             SrcAudioChannels = srcChannels,
             AudioTranscoded = audioTranscoded,
+            SrcKbps = srcKbps,
+            SrcVideoKbps = srcVideoKbps,
+            DstVideoKbps = videoCopy ? 0 : dstVideoKbps,
+            DstAudioKbps = audioTranscoded ? dstAudioKbps : 0,
             DstAudio = audioTranscoded ? ac.Groups[1].Value : string.Empty,
             DstAudioChannels = audioTranscoded ? dstChannels : 0,
             BurnedSubtitles = !videoCopy && Burn.IsMatch(flags),

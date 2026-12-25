@@ -94,7 +94,7 @@ public class HandBrakeConverterController : ControllerBase
     public ActionResult GetLog([FromQuery] string? kinds = null, [FromQuery] int max = 300)
     {
         var wanted = new HashSet<string>((kinds ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(k => ActivityLog.Kinds.Contains(k)));
-        return Ok(new { Lines = _activity.Tail(Math.Clamp(max, 1, 2000), wanted) });
+        return Ok(new { Lines = _activity.Tail(Math.Clamp(max, 1, 50000), wanted) });
     }
 
     /// <summary>Everything the log keeps (14 days), oldest first, as a text file.</summary>

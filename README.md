@@ -127,7 +127,7 @@ Choose which libraries to convert, pick a format, set when it may run, and the p
 <summary><b>⏰ Scheduling and streaming</b></summary>
 
 - Weekly time windows, blackout dates and low CPU priority.
-- **New videos first** (optional toggle): videos added to an Auto-convert library after you switch it on jump to the top of the queue, newest first, ahead of manual jobs and other libraries.
+- **New videos first** (optional toggle): videos added to an Auto-convert library after you switch it on jump to the top of the queue, newest first, ahead of manual jobs and other libraries. While a long conversion is running, a new video that needs no converting is cleared right away, and one that does need converting waits for the current video to finish (default) or, if you choose, stops it right away (picked up again afterwards).
 - Conversions pause while anyone is watching (music can be ignored, and you choose whether a paused stream counts).
 - A finished file is never swapped in while that title is playing; it waits until playback stops.
 - A hung encode is stopped after a number of minutes of silence you set (default 30).
@@ -188,8 +188,10 @@ Five tabs. Longer tabs are split into sections that fold open and closed.
 <summary><b>Log</b></summary>
 
 - The plugin writes `hbconverter.log` in Jellyfin's own log folder: a new file each day, files older than 14 days are deleted.
-- It records **playbacks Jellyfin had to convert** (file, app, Jellyfin's reason), **file events** (added, scanned, skipped with the reason, converted, failed, swapped in, held, restored, deleted) and **decisions** (why a file was queued, picked or skipped, and the settings used).
-- **Tools → Log** shows the newest lines, filtered by kind, and has a Download button. File paths are in the log and it stays on the server.
+- It records **playbacks Jellyfin had to convert** (file, app, Jellyfin's reason, resolution and bitrate before and after, e.g. `bitrate 18.4 Mbps -> 4 Mbps (cut 78%)`), **file events** (added, scanned, skipped with the reason, converted, failed, swapped in, held, restored, deleted) and **decisions** (why a file was queued, picked or skipped, and the settings used).
+- **Playback ended** lines say how long it was watched, how it played and a status: **GOOD** (nothing converted), **OK**, **DEGRADED** (picture quality cut, or the server converted slower than playback and it would buffer) or **FAILED**.
+- **Conversions** log the source's tracks, the plan, how long the encode took, the checks the new file passed, the library scan and the watch-data carry-over.
+- **Tools → Log** shows the newest 300 to 50,000 lines (your choice), filtered by kind, and has a Download button. File paths are in the log and it stays on the server.
 
 </details>
 
